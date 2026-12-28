@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+class BookmarkManager;
 class DataSource;
 
 namespace search
@@ -100,6 +101,9 @@ public:
   void SaveSearchQuery(search::QuerySaver::SearchRequest const & query) { m_searchQuerySaver.Add(query); }
   void ClearSearchHistory() { m_searchQuerySaver.Clear(); }
 
+  // Called after the bookmark manager is constructed, before loading bookmarks.
+  void SetBookmarkManager(BookmarkManager const & manager);
+
   void EnableIndexingOfBookmarksDescriptions(bool enable);
 
   void SetLocale(std::string const & locale);
@@ -126,6 +130,8 @@ public:
 private:
   struct SearchIntent
   {
+    void Cancel();
+
     search::SearchParams m_params;
     std::weak_ptr<search::ProcessorHandle> m_handle;
     bool m_isDelayed = false;
@@ -142,6 +148,9 @@ private:
   storage::Storage const & m_storage;
   storage::CountryInfoGetter const & m_infoGetter;
   Delegate & m_delegate;
+
+  struct BookmarkNames;
+  std::shared_ptr<BookmarkNames> m_bookmarkNames;
 
   search::Engine m_engine;
 
@@ -160,8 +169,8 @@ private:
 
 namespace search
 {
-// Adjusts |viewport| to show the search results, keeping its rotation. Only the best matching results
-// (with the minimum number of misprints) are taken into account:
+// Adjusts |viewport| to show the search results, keeping its rotation. Bookmarks participate only
+// when there are no ordinary map results. Among the matches with the fewest misprints:
 // - one of them is already visible: nothing changes;
 // - the nearest one is not far away: zooms out around the center (keeping the extents) to include it;
 // - all of them are localized: shows all of them;

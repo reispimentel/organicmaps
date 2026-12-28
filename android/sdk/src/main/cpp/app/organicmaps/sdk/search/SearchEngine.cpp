@@ -108,7 +108,7 @@ jobject ToJavaResult(search::Result const & result, bool hasPosition, double lat
 
   std::string const localizedFeatureType = result.GetLocalizedFeatureType();
   jni::TScopedLocalRef featureType(env, jni::ToJavaString(env, localizedFeatureType));
-  jni::TScopedLocalRef address(env, jni::ToJavaString(env, result.GetAddress()));
+  jni::TScopedLocalRef address(env, jni::ToJavaStringWithSupplementalCharsFix(env, result.GetAddress()));
   jni::TScopedLocalRef dist(env, ToJavaDistance(env, distance));
   jni::TScopedLocalRef description(
       env, jni::ToJavaStringWithSupplementalCharsFix(env, result.GetFeatureDescription(localizedFeatureType)));
@@ -118,13 +118,14 @@ jobject ToJavaResult(search::Result const & result, bool hasPosition, double lat
                           description.get(), static_cast<jint>(result.IsOpenNow()), result.GetMinutesUntilOpen(),
                           result.GetMinutesUntilClosed(), static_cast<jboolean>(popularityHasHigherPriority)));
 
-  jni::TScopedLocalRef name(env, jni::ToJavaString(env, result.GetString()));
+  jni::TScopedLocalRef name(env, jni::ToJavaStringWithSupplementalCharsFix(env, result.GetString()));
   jni::TScopedLocalRef popularity(env, env->NewObject(g_popularityClass, g_popularityConstructor,
                                                       /// @todo Restore when popularity will be available
                                                       0 /*static_cast<jint>(result.GetRankingInfo().m_popularity)*/));
 
   return env->NewObject(g_resultClass, g_resultConstructor, name.get(), desc.get(), ll.m_lat, ll.m_lon, ranges.get(),
-                        descRanges.get(), popularity.get());
+                        descRanges.get(), popularity.get(),
+                        static_cast<jboolean>(result.GetResultType() == search::Result::Type::Bookmark));
 }
 
 jobjectArray BuildSearchResults(bool hasPosition, double lat, double lon)
@@ -229,7 +230,7 @@ JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeInit(JNIEnv * 
   g_resultConstructor =
       jni::GetConstructorID(env, g_resultClass,
                             "(Ljava/lang/String;Lapp/organicmaps/sdk/search/SearchResult$Description;DD[I[I"
-                            "Lapp/organicmaps/sdk/search/Popularity;)V");
+                            "Lapp/organicmaps/sdk/search/Popularity;Z)V");
   g_suggestConstructor = jni::GetConstructorID(env, g_resultClass, "(Ljava/lang/String;Ljava/lang/String;DD[I[I)V");
   g_descriptionClass = jni::GetGlobalClassRef(env, "app/organicmaps/sdk/search/SearchResult$Description");
   /*

@@ -14,10 +14,36 @@ import app.organicmaps.sdk.car.RoutingHelpers;
 import app.organicmaps.sdk.search.SearchResult;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 public final class SearchUiHelpers
 {
   private static final String DELIMITER = " • ";
+
+  // Keep the original result indexes for taps, even when the host only has room for part of the list.
+  static void forEachVisibleResult(@NonNull SearchResult[] results, int limit, @NonNull IntConsumer show)
+  {
+    int last = Math.min(results.length, limit) - 1;
+    if (last < 0)
+      return;
+
+    for (int i = 0; i < last; ++i)
+      show.accept(i);
+
+    if (limit > 1 && limit < results.length && results[0].isBookmark)
+    {
+      // Bookmarks and suggestions can fill the host's list before the first map result.
+      for (int i = last; i < results.length; ++i)
+      {
+        if (results[i].isBookmark || results[i].type != SearchResult.TYPE_RESULT)
+          continue;
+        last = i;
+        break;
+      }
+    }
+
+    show.accept(last);
+  }
 
   @NonNull
   public static CharSequence concatenateStrings(@NonNull CharSequence... data)

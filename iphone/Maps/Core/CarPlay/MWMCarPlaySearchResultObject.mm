@@ -21,7 +21,8 @@
       return nil;
 
     self.title = result.titleText;
-    self.address = result.addressText;
+    self.address = result.isBookmark ? [NSString stringWithFormat:@"%@ • %@", result.infoText, result.addressText]
+                                     : result.addressText;
     self.coordinate = result.coordinate;
     self.mercatorPoint = result.point;
   }

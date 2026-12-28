@@ -152,7 +152,10 @@ void SearchPanel::OnEverywhereSearchResults(uint64_t timestamp, search::Results 
 
     int const rowCount = m_pTable->rowCount();
     m_pTable->insertRow(rowCount);
-    m_pTable->setCellWidget(rowCount, 1, new QLabel(strHigh));
+    auto * title = new QLabel(strHigh);
+    if (res.GetResultType() == search::Result::Type::Bookmark)
+      title->setTextFormat(Qt::PlainText);
+    m_pTable->setCellWidget(rowCount, 1, title);
     m_pTable->setItem(rowCount, 2, CreateItem(res.GetAddress()));
 
     bool showDistance = true;
@@ -160,6 +163,7 @@ void SearchPanel::OnEverywhereSearchResults(uint64_t timestamp, search::Results 
     {
     case search::Result::Type::SuggestFromFeature:
     case search::Result::Type::PureSuggest: showDistance = false; break;
+    case search::Result::Type::Bookmark:
     case search::Result::Type::Feature:
     case search::Result::Type::Postcode:
       m_pTable->setItem(rowCount, 0, CreateItem(res.GetLocalizedFeatureType()));

@@ -128,6 +128,25 @@ final class SearchOnMapTests: XCTestCase {
     XCTAssertEqual(view.viewModel.isTyping, false)
   }
 
+  func testSearchKeepsBookmarkOnlyMatchesVisible() {
+    final class SavedResult: SearchResult {
+      override var isBookmark: Bool { true }
+    }
+    interactor.handle(.openSearch)
+    let query = SearchQuery("Home", source: .typedText)
+    interactor.handle(.didType(query))
+    searchManager.results = SearchOnMap.SearchResults([SavedResult()])
+    interactor.handle(.searchButtonDidTap(query))
+    XCTAssertEqual(view.viewModel.presentationStep, .halfScreen)
+    XCTAssertEqual(searchManager.updateViewportCallsCount, 1)
+    XCTAssertEqual(searchManager.showResultCallCount, 0)
+
+    interactor.handle(.didType(query))
+    interactor.handle(.searchButtonDidTap(query))
+    searchManager.results = SearchOnMap.SearchResults([SavedResult()])
+    XCTAssertEqual(view.viewModel.presentationStep, .halfScreen)
+  }
+
   func test_GivenHalfScreenSearch_WhenTapSearch_ThenShowMapInCompact() {
     interactor.handle(.openSearch)
     interactor.handle(.didUpdatePresentationStep(.halfScreen, usesSidePanel: false))

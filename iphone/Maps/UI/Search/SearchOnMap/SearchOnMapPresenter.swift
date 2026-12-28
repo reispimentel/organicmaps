@@ -137,6 +137,12 @@ final class SearchOnMapPresenter {
     case .showMapPointPicker, .close, .none:
       break
     }
+    // A hidden bookmark has no pin to tap. Keep its row available even if it arrived after Search was pressed.
+    if viewModel.skipSuggestions, viewModel.presentationStep == .compact,
+       action == .showOnTheMap || previousViewModel.contentState == .searching,
+       case .results(let matches) = viewModel.contentState, !matches.isEmpty, matches.results.allSatisfy(\.isBookmark) {
+      viewModel.presentationStep = .halfScreen
+    }
     return viewModel
   }
 }

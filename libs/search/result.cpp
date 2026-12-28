@@ -14,6 +14,20 @@
 
 namespace search
 {
+Result::Result(bookmarks::Id id, m2::PointD const & pt, std::string name, std::string list)
+  : m_resultType(Type::Bookmark)
+  , m_bookmarkId(id)
+  , m_center(pt)
+  , m_str(std::move(name))
+  , m_address(std::move(list))
+{}
+
+bookmarks::Id Result::GetBookmarkId() const
+{
+  ASSERT_EQUAL(m_resultType, Type::Bookmark, ());
+  return m_bookmarkId;
+}
+
 void Result::FromFeature(FeatureID const & id, uint32_t mainType, uint32_t matchedType, Details const & details)
 {
   m_id = id;
@@ -87,6 +101,7 @@ std::string Result::GetLocalizedFeatureType() const
   switch (m_resultType)
   {
   case Type::Feature: return GetLocalizedTypeName(m_mainType);
+  case Type::Bookmark: return platform::GetLocalizedString("bookmarks");
   case Type::Postcode: return platform::GetLocalizedString("postal_code");
   default: return {};
   }
@@ -217,6 +232,7 @@ std::string DebugPrint(Result::Type type)
   case Result::Type::LatLon: return "LatLon";
   case Result::Type::PureSuggest: return "PureSuggest";
   case Result::Type::SuggestFromFeature: return "SuggestFromFeature";
+  case Result::Type::Bookmark: return "Bookmark";
   case Result::Type::Postcode: return "Postcode";
   }
 
@@ -233,7 +249,8 @@ std::string DebugPrint(Result const & result)
   os << "Result [";
   os << "name: " << result.GetString();
   os << ", type: " << readableType;
-  os << ", info: " << DebugPrint(result.GetRankingInfo());
+  if (result.m_dbgInfo)
+    os << ", info: " << DebugPrint(result.GetRankingInfo());
 
 #ifdef SEARCH_USE_PROVENANCE
   if (!result.m_provenance.empty())
@@ -285,6 +302,21 @@ void Results::AddResultNoChecks(Result && result)
 void Results::AddBookmarkResult(bookmarks::Result const & result)
 {
   m_bookmarksResults.push_back(result);
+}
+
+void Results::InsertBookmarks(std::vector<Result> const & bookmarks)
+{
+  if (bookmarks.empty())
+    return;
+  // A coordinate or postcode pin can be emitted before the ordinary map batches.
+  // Keep the first pin at the top even if the same text also names a bookmark.
+  auto pos = m_results.begin();
+  if (pos != m_results.end() &&
+      (pos->GetResultType() == Result::Type::LatLon || pos->GetResultType() == Result::Type::Postcode))
+    ++pos;
+  m_results.insert(pos, bookmarks.begin(), bookmarks.end());
+  for (size_t i = 0; i < m_results.size(); ++i)
+    m_results[i].SetPositionInResults(base::asserted_cast<int32_t>(i));
 }
 
 void Results::Clear()

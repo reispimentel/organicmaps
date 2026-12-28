@@ -389,6 +389,7 @@ Framework::Framework(FrameworkParams const & params, bool loadMaps)
       [this](std::vector<BookmarkGroupInfo> const & marks) { GetSearchAPI().OnBookmarksAttached(marks); },
       [this](std::vector<BookmarkGroupInfo> const & marks) { GetSearchAPI().OnBookmarksDetached(marks); }));
 
+  GetSearchAPI().SetBookmarkManager(*m_bmManager);
   m_bmManager->InitRegionAddressGetter(m_featuresFetcher.GetDataSource(), *m_infoGetter);
 
   m_routingManager.SetBookmarkManager(m_bmManager.get());
@@ -1640,6 +1641,19 @@ void Framework::SelectSearchResult(search::Result const & result, bool animation
   int scale = -1;
   switch (result.GetResultType())
   {
+  case Result::Type::Bookmark:
+  {
+    auto const * mark = GetBookmarkManager().GetBookmark(result.GetBookmarkId());
+    if (!mark || mark->GetGroupId() == kml::kInvalidMarkGroupId)
+      return;
+    info.m_userMarkId = mark->GetId();
+    info.m_match = place_page::BuildInfo::Match::UserMarkOnly;
+    info.m_mercator = mark->GetPivot();
+    scale = mark->GetScale();
+    if (scale == 0)
+      scale = scales::GetUpperComfortScale();
+    break;
+  }
   case Result::Type::Feature:
     info.m_mercator = result.GetFeatureCenter();
     info.m_match = place_page::BuildInfo::Match::Nothing;
@@ -1819,7 +1833,7 @@ void Framework::FillSearchResultsMarks(SearchResultsIterT beg, SearchResultsIter
   for (auto it = beg; it != end; ++it)
   {
     auto const & r = *it;
-    if (!r.HasPoint())
+    if (!r.HasPoint() || r.GetResultType() == search::Result::Type::Bookmark)
       continue;
 
     auto * mark = editSession.CreateUserMark<SearchMarkPoint>(r.GetFeatureCenter());
@@ -3037,12 +3051,16 @@ std::string Framework::GetMapLanguageCode()
 
 void Framework::SetMapLanguageCode(std::string const & langCode)
 {
+  auto const previous = GetMapLanguageCode();
   settings::Set(settings::kMapLanguageCode, langCode);
+  auto const applied = GetMapLanguageCode();
   if (m_drapeEngine)
-    ApplyMapLanguageCode(langCode);
+    ApplyMapLanguageCode(applied);
 
   if (m_searchAPI)
-    m_searchAPI->SetLocale(langCode);
+    m_searchAPI->SetLocale(languages::GetCurrentMapTwine());
+  if (previous != applied)
+    GetBookmarkManager().RefreshSearchNames();
 }
 
 void Framework::CreateBackgroundTilesProvider(std::string const & url, uint32_t cacheSizeMB)

@@ -1,5 +1,7 @@
 #include "map/search_api.hpp"
 
+#include "map/bookmark_manager.hpp"
+#include "map/bookmark_name_index.hpp"
 #include "map/bookmarks_search_params.hpp"
 #include "map/everywhere_search_params.hpp"
 
@@ -12,6 +14,7 @@
 #include "indexer/feature_utils.hpp"
 #include "indexer/scales.hpp"
 
+#include "platform/platform.hpp"
 #include "platform/preferred_languages.hpp"
 
 #include "geometry/mercator.hpp"
@@ -25,6 +28,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 using namespace search;
 namespace
@@ -33,14 +37,6 @@ using BookmarkIdDoc = std::pair<bookmarks::Id, bookmarks::Doc>;
 
 double const kDistEqualQueryMeters = 100.0;
 double const kDistEqualQueryMercator = mercator::MetersToMercator(kDistEqualQueryMeters);
-
-// Cancels search query by |handle|.
-void CancelQuery(std::weak_ptr<ProcessorHandle> & handle)
-{
-  if (auto queryHandle = handle.lock())
-    queryHandle->Cancel();
-  handle.reset();
-}
 
 bookmarks::Id KmlMarkIdToSearchBookmarkId(kml::MarkId id)
 {
@@ -80,7 +76,7 @@ void AppendBookmarkIdDocs(std::vector<BookmarkInfo> const & marks, std::vector<B
 {
   result.reserve(result.size() + marks.size());
 
-  auto const locale = languages::GetCurrentOrig();
+  auto const locale = languages::Normalize(languages::GetCurrentMapLanguage());
   for (auto const & mark : marks)
     result.emplace_back(KmlMarkIdToSearchBookmarkId(mark.m_bookmarkId), bookmarks::Doc(*mark.m_bookmarkData, locale));
 }
@@ -139,6 +135,95 @@ private:
 };
 }  // namespace
 
+// Serialize with bookmark imports on the file queue. The background queue also delivers GPS fixes.
+// GUI queries only see complete snapshots.
+struct SearchAPI::BookmarkNames : std::enable_shared_from_this<BookmarkNames>
+{
+  explicit BookmarkNames(BookmarkManager const & manager) : m_manager(manager) {}
+
+  template <typename MakeChanges>
+  void Update(MakeChanges && makeChanges)
+  {
+    GetPlatform().RunTask(Platform::Thread::File,
+                          [weak = weak_from_this(), writer = m_writer, makeChanges = std::move(makeChanges)]() mutable
+    {
+      if (weak.expired())
+        return;
+      auto next = BookmarkNameIndex::Update(*writer, makeChanges());
+      if (next == *writer)
+        return;
+
+      *writer = next;
+      GetPlatform().RunTask(Platform::Thread::Gui, [weak, next = std::move(next)]() mutable
+      {
+        if (auto state = weak.lock())
+          next.swap(state->m_index);
+        // Retire the replaced or unpublished snapshot off the GUI thread.
+        if (next)
+          GetPlatform().RunTask(Platform::Thread::File, [old = std::move(next)] {});
+      });
+    });
+  }
+
+  void UpdateTitles(std::vector<BookmarkIdDoc> && data)
+  {
+    Update([data = std::move(data)]() mutable
+    {
+      BookmarkNameIndex::Changes changes;
+      changes.reserve(data.size());
+      for (auto & [id, doc] : data)
+        changes.emplace(id, doc.TakeTitle());
+      return changes;
+    });
+  }
+
+  std::vector<Result> Find(std::string const & query) const
+  {
+    std::vector<Result> rows;
+    auto const matches = m_index->Search(query);
+    rows.reserve(matches.size());
+    for (auto const & [id, key] : matches)
+    {
+      // The background index can lag an edit or deletion.
+      auto const * mark = m_manager.GetBookmark(id);
+      if (!mark || mark->GetGroupId() == kml::kInvalidMarkGroupId)
+        continue;
+      auto title = mark->GetPreferredName();
+      if (BookmarkNameIndex::Normalize(title) == key)
+        rows.emplace_back(id, mark->GetPivot(), std::move(title), m_manager.GetCategoryName(mark->GetGroupId()));
+    }
+    return rows;
+  }
+
+  // Resolve once on the GUI thread so subsequent map batches keep the same row positions.
+  struct Preview
+  {
+    std::weak_ptr<BookmarkNames> m_names;
+    std::string m_query;
+    std::vector<Result> m_rows;
+
+    void Apply(Results & results)
+    {
+      if (!m_query.empty())
+      {
+        if (auto names = m_names.lock(); names && names->m_index && !results.IsEndedCancelled())
+          m_rows = names->Find(m_query);
+        m_query.clear();
+      }
+      results.InsertBookmarks(m_rows);
+    }
+  };
+
+  BookmarkManager const & m_manager;
+  BookmarkNameIndex::Ptr m_index;
+  std::shared_ptr<BookmarkNameIndex::Ptr> const m_writer = std::make_shared<BookmarkNameIndex::Ptr>();
+};
+
+void SearchAPI::SetBookmarkManager(BookmarkManager const & manager)
+{
+  m_bookmarkNames = std::make_shared<BookmarkNames>(manager);
+}
+
 SearchAPI::SearchAPI(DataSource & dataSource, storage::Storage const & storage,
                      storage::CountryInfoGetter const & infoGetter, size_t numThreads, Delegate & delegate)
   : m_dataSource(dataSource)
@@ -193,8 +278,19 @@ bool SearchAPI::SearchEverywhere(EverywhereSearchParams params)
   if (params.m_timeout)
     p.m_timeout = *params.m_timeout;
 
-  p.m_onResults = [this, onResults = std::move(params.m_onResults)](Results const & results)
-  { RunUITask([onResults, results]() mutable { onResults(std::move(results)); }); };
+  std::shared_ptr<BookmarkNames::Preview> preview;
+  if (m_bookmarkNames && !params.m_isCategory && !p.m_query.empty() && !p.m_query.starts_with('?'))
+    preview = std::make_shared<BookmarkNames::Preview>(m_bookmarkNames, p.m_query);
+
+  p.m_onResults = [this, onResults = std::move(params.m_onResults), preview](Results const & results)
+  {
+    RunUITask([onResults, results = results, preview]() mutable
+    {
+      if (preview)
+        preview->Apply(results);
+      onResults(std::move(results));
+    });
+  };
 
   return Search(std::move(p), true /* forceSearch */);
 }
@@ -279,6 +375,24 @@ void SearchAPI::PokeSearchInViewport(bool forceSearch)
   Search(std::move(params), forceSearch);
 }
 
+void SearchAPI::SearchIntent::Cancel()
+{
+  if (auto handle = m_handle.lock())
+    handle->Cancel();
+  m_handle.reset();
+  m_params.Clear();
+
+  // Delayed requests have no worker to send their terminal callback.
+  // Viewport requests start only when the viewport becomes available.
+  if (m_isDelayed && m_params.m_mode != Mode::Viewport)
+  {
+    m_isDelayed = false;
+    Results results;
+    results.SetEndMarker(true /* cancelled */);
+    m_params.m_onResults(results);
+  }
+}
+
 void SearchAPI::CancelSearch(Mode mode)
 {
   ASSERT_NOT_EQUAL(mode, Mode::Count, ());
@@ -286,9 +400,7 @@ void SearchAPI::CancelSearch(Mode mode)
   if (mode == Mode::Viewport)
     m_delegate.ClearViewportSearchResults();
 
-  auto & intent = m_searchIntents[static_cast<size_t>(mode)];
-  intent.m_params.Clear();
-  CancelQuery(intent.m_handle);
+  m_searchIntents[static_cast<size_t>(mode)].Cancel();
 }
 
 void SearchAPI::CancelAllSearches()
@@ -325,6 +437,8 @@ void SearchAPI::EnableIndexingOfBookmarkGroup(kml::MarkGroupId const & groupId, 
 void SearchAPI::ResetBookmarksEngine()
 {
   m_engine.ResetBookmarks();
+  if (m_bookmarkNames)
+    SetBookmarkManager(m_bookmarkNames->m_manager);
 }
 
 void SearchAPI::OnBookmarksCreated(std::vector<BookmarkInfo> const & marks)
@@ -332,6 +446,8 @@ void SearchAPI::OnBookmarksCreated(std::vector<BookmarkInfo> const & marks)
   std::vector<BookmarkIdDoc> data;
   AppendBookmarkIdDocs(marks, data);
   m_engine.OnBookmarksCreated(data);
+  if (m_bookmarkNames)
+    m_bookmarkNames->UpdateTitles(std::move(data));
 }
 
 void SearchAPI::OnBookmarksUpdated(std::vector<BookmarkInfo> const & marks)
@@ -339,6 +455,8 @@ void SearchAPI::OnBookmarksUpdated(std::vector<BookmarkInfo> const & marks)
   std::vector<BookmarkIdDoc> data;
   AppendBookmarkIdDocs(marks, data);
   m_engine.OnBookmarksUpdated(data);
+  if (m_bookmarkNames)
+    m_bookmarkNames->UpdateTitles(std::move(data));
 }
 
 void SearchAPI::OnBookmarksDeleted(std::vector<kml::MarkId> const & marks)
@@ -346,6 +464,15 @@ void SearchAPI::OnBookmarksDeleted(std::vector<kml::MarkId> const & marks)
   std::vector<bookmarks::Id> data;
   AppendBookmarkIds(marks, data);
   m_engine.OnBookmarksDeleted(data);
+  if (m_bookmarkNames)
+    m_bookmarkNames->Update([ids = std::move(data)]
+    {
+      BookmarkNameIndex::Changes changes;
+      changes.reserve(ids.size());
+      for (auto id : ids)
+        changes.emplace(id, std::string{});
+      return changes;
+    });
 }
 
 void SearchAPI::OnBookmarksAttached(std::vector<BookmarkGroupInfo> const & groupInfos)
@@ -379,11 +506,8 @@ bool SearchAPI::Search(SearchParams params, bool forceSearch)
   if (!forceSearch && QueryMayBeSkipped(intent.m_params, params))
     return false;
 
+  intent.Cancel();
   intent.m_params = std::move(params);
-
-  // Cancels previous search request (if any) and initiates a new search request.
-  CancelQuery(intent.m_handle);
-
   intent.m_params.m_minDistanceOnMapBetweenResults = m_delegate.GetMinDistanceBetweenResults();
 
   Search(intent);
@@ -462,21 +586,18 @@ int GetScaleForResult(Result const & result)
   types.Assign(result.GetFeatureType());
   return feature::GetFeatureViewportScale(result.GetFeatureID(), types);
 }
-
-// Suggestions are query completions, not matches, although the ones made from features have a point.
-bool IsMatchedResult(Result const & result)
-{
-  return result.HasPoint() && !result.IsSuggest();
-}
 }  // namespace
 
 bool AdjustViewportToSearchResults(Results const & results, m2::AnyRectD & viewport)
 {
-  // Only the best matching results take part, e.g. a misprinted "Tribu Mins" should not outweigh "Minsk".
-  uint16_t minErrors = ErrorsMade::kInfiniteErrors;
+  // Prefer ordinary map matches, even when their error count is unknown.
+  // Fit bookmarks only if no map match exists.
+  auto const priority = [](Result const & r)
+  { return std::pair(r.GetResultType() == Result::Type::Bookmark, r.GetErrorsMade().m_errorsMade); };
+  auto best = std::pair(true, ErrorsMade::kInfiniteErrors);
   for (auto const & r : results)
-    if (IsMatchedResult(r))
-      minErrors = std::min(minErrors, r.GetErrorsMade().m_errorsMade);
+    if (!r.IsSuggest())
+      best = std::min(best, priority(r));
 
   m2::PointD const center = viewport.Center();
   // The viewport may be scrolled past the antimeridian: take the results in the world copy nearest to it.
@@ -494,7 +615,7 @@ bool AdjustViewportToSearchResults(Results const & results, m2::AnyRectD & viewp
   m2::RectD bounds;
   for (auto const & r : results)
   {
-    if (!IsMatchedResult(r) || r.GetErrorsMade().m_errorsMade != minErrors)
+    if (r.IsSuggest() || priority(r) != best)
       continue;
 
     m2::PointD const pt = nearestCopy(r.GetFeatureCenter());
