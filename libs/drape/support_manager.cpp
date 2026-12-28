@@ -65,21 +65,6 @@ void SupportManager::Init(ref_ptr<GraphicsContext> context)
   LOG(LINFO, ("Max line width =", m_maxLineWidth, "| Max texture size =", m_maxTextureSize,
               "| Max texture array layers =", m_maxTextureArrayLayers));
 
-  // Set up default antialiasing value.
-  // Turn off AA for a while by energy-saving issues.
-  //  bool val;
-  //  if (!settings::Get(kSupportedAntialiasing, val))
-  //  {
-  // #ifdef OMIM_OS_ANDROID
-  //    std::vector<std::string> const models = {"Mali-G71", "Mali-T880", "Adreno (TM) 540",
-  //                                             "Adreno (TM) 530", "Adreno (TM) 430"};
-  //    m_isAntialiasingEnabledByDefault = base::IsExist(models, m_rendererName);
-  // #else
-  //    m_isAntialiasingEnabledByDefault = true;
-  // #endif
-  //    settings::Set(kSupportedAntialiasing, m_isAntialiasingEnabledByDefault);
-  //  }
-
   m_isInitialized = true;
 }
 

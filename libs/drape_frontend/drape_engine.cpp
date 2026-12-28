@@ -75,18 +75,8 @@ DrapeEngine::DrapeEngine(Params && params)
 
   (void)Get(kBookmarksTextPlacement, m_bookmarksTextPlacement);
 
+  // Leave antialiasing off by default to save power.
   std::vector<PostprocessRenderer::Effect> effects;
-
-  //  bool enabledAntialiasing;
-  //  if (!settings::Get(dp::kSupportedAntialiasing, enabledAntialiasing))
-  //    enabledAntialiasing = false;
-
-  // Turn off AA for a while by energy-saving issues.
-  // if (enabledAntialiasing)
-  //{
-  //  LOG(LINFO, ("Antialiasing is enabled"));
-  //  effects.push_back(PostprocessRenderer::Antialiasing);
-  //}
 
   MyPositionController::Params mpParams(mode, base::Timer::LocalTime() - m_startBackgroundTime, params.m_hints,
                                         params.m_isRoutingActive, params.m_isAutozoomEnabled,
