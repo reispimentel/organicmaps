@@ -1,6 +1,13 @@
 @testable import Organic_Maps__Debug_
 import XCTest
 
+/// Submits typed text through the app’s Swift SearchQuery initializer from the Objective-C++ test.
+final class SearchTestQuery: NSObject {
+  @objc static func submit(_ text: String) -> Bool {
+    Search.searchQuery(SearchQuery(text, locale: "en", source: .typedText))
+  }
+}
+
 final class SearchOnMapTests: XCTestCase {
   private var presenter: SearchOnMapPresenter!
   private var interactor: SearchOnMapInteractor!
