@@ -15,6 +15,7 @@ import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationManagerCompat
@@ -22,6 +23,7 @@ import app.organicmaps.wear.protocol.WearDistanceUnit
 import app.organicmaps.wear.protocol.WearNavigationData
 import app.organicmaps.wear.protocol.WearNavigationDetails
 import app.organicmaps.wear.protocol.WearNavigationMode
+import app.organicmaps.wear.protocol.WearTurn
 import app.organicmaps.wear.protocol.gms.WearNavigationDetailsDataMapCodec
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.CapabilityInfo
@@ -50,7 +52,9 @@ class MainActivity :
     DataClient.OnDataChangedListener,
     MessageClient.OnMessageReceivedListener,
     CapabilityClient.OnCapabilityChangedListener {
+    private lateinit var title: TextView
     private lateinit var subtitle: TextView
+    private lateinit var turnIcon: ImageView
     private lateinit var turnDistanceValue: TextView
     private lateinit var turnDistanceUnit: TextView
     private lateinit var nextStreet: TextView
@@ -137,7 +141,7 @@ class MainActivity :
                 setPadding(padding, padding, padding, padding)
             }
 
-        val title =
+        title =
             TextView(this).apply {
                 gravity = Gravity.CENTER
                 setText(R.string.app_name)
@@ -149,6 +153,8 @@ class MainActivity :
                 gravity = Gravity.CENTER
                 textSize = 14f
             }
+
+        turnIcon = createTurnIcon()
 
         turnDistanceValue =
             TextView(this).apply {
@@ -186,11 +192,20 @@ class MainActivity :
 
         layout.addView(title)
         layout.addView(subtitle)
+        layout.addView(turnIcon)
         layout.addView(turnDistance)
         layout.addView(nextStreet)
         layout.addView(remaining)
 
         setContentView(layout)
+    }
+
+    private fun createTurnIcon(): ImageView {
+        val size = resources.getDimensionPixelSize(R.dimen.turn_icon_size)
+        return ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            visibility = View.GONE
+        }
     }
 
     private fun registerMessageListener(generation: Int) {
@@ -517,7 +532,18 @@ class MainActivity :
     }
 
     private fun renderNavigationDetails(details: WearNavigationDetails?) {
-        subtitle.visibility = if (details == null) View.VISIBLE else View.GONE
+        val idleVisibility = if (details == null) View.VISIBLE else View.GONE
+        title.visibility = idleVisibility
+        subtitle.visibility = idleVisibility
+
+        val iconRes = details?.turn?.let { turnIconRes(it, details.roundaboutExit) }
+        if (iconRes == null) {
+            turnIcon.visibility = View.GONE
+        } else {
+            turnIcon.setImageResource(iconRes)
+            turnIcon.visibility = View.VISIBLE
+        }
+
         val distanceToTurn = details?.distanceToTurn
 
         if (distanceToTurn == null) {
@@ -543,6 +569,25 @@ class MainActivity :
         remaining.text = remainingParts.joinToString(" | ")
     }
 
+    private fun turnIconRes(turn: WearTurn, roundaboutExit: Int?): Int = when (turn) {
+        WearTurn.STRAIGHT -> R.drawable.ic_turn_straight
+        WearTurn.RIGHT -> R.drawable.ic_turn_right
+        WearTurn.SHARP_RIGHT -> R.drawable.ic_turn_right_sharp
+        WearTurn.SLIGHT_RIGHT -> R.drawable.ic_turn_right_slight
+        WearTurn.LEFT -> R.drawable.ic_turn_left
+        WearTurn.SHARP_LEFT -> R.drawable.ic_turn_left_sharp
+        WearTurn.SLIGHT_LEFT -> R.drawable.ic_turn_left_slight
+        WearTurn.U_TURN_LEFT -> R.drawable.ic_turn_uleft
+        WearTurn.U_TURN_RIGHT -> R.drawable.ic_turn_uright
+        WearTurn.ROUNDABOUT -> roundaboutIconRes(roundaboutExit)
+        WearTurn.DESTINATION -> R.drawable.ic_turn_finish
+        WearTurn.EXIT_HIGHWAY_LEFT -> R.drawable.ic_exit_highway_to_left
+        WearTurn.EXIT_HIGHWAY_RIGHT -> R.drawable.ic_exit_highway_to_right
+    }
+
+    private fun roundaboutIconRes(exit: Int?): Int =
+        ROUNDABOUT_EXIT_ICONS.getOrNull((exit ?: 0) - 1) ?: R.drawable.ic_turn_round
+
     private fun unitText(unit: WearDistanceUnit): String = getString(
         when (unit) {
             WearDistanceUnit.METERS -> R.string.m
@@ -561,6 +606,21 @@ class MainActivity :
     companion object {
         private const val DETAILS_STALE_TIMEOUT_MS = 5_000L
         private const val NOTIFICATION_PERMISSION_REQUEST = 1
+        private val ROUNDABOUT_EXIT_ICONS =
+            intArrayOf(
+                R.drawable.ic_roundabout_exit_1,
+                R.drawable.ic_roundabout_exit_2,
+                R.drawable.ic_roundabout_exit_3,
+                R.drawable.ic_roundabout_exit_4,
+                R.drawable.ic_roundabout_exit_5,
+                R.drawable.ic_roundabout_exit_6,
+                R.drawable.ic_roundabout_exit_7,
+                R.drawable.ic_roundabout_exit_8,
+                R.drawable.ic_roundabout_exit_9,
+                R.drawable.ic_roundabout_exit_10,
+                R.drawable.ic_roundabout_exit_11,
+                R.drawable.ic_roundabout_exit_12,
+            )
         private val TAG = MainActivity::class.java.simpleName
     }
 }

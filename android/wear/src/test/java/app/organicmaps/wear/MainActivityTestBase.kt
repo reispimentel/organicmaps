@@ -127,9 +127,12 @@ open class MainActivityTestBase {
         return dataItem
     }
 
-    protected fun deliverDetails(activity: MainActivity, street: String) {
+    protected fun deliverDetails(activity: MainActivity, street: String) =
+        deliverDetails(activity, WearNavigationDetails(nextStreet = street))
+
+    protected fun deliverDetails(activity: MainActivity, details: WearNavigationDetails) {
         val data = DataMap()
-        WearNavigationDetailsDataMapCodec.encode(data, WearNavigationDetails(nextStreet = street))
+        WearNavigationDetailsDataMapCodec.encode(data, details)
         val event = mock(MessageEvent::class.java)
         `when`(event.path).thenReturn(WearNavigationData.PATH_NAVIGATION_DETAILS)
         `when`(event.data).thenReturn(data.toByteArray())
