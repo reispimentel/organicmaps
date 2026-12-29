@@ -1014,4 +1014,5 @@
     <string name="ev_gps_hud_rec_stops_fmt">+%1$d charge stop(s)</string>
     <string name="ev_gps_hud_tap_to_configure">Tap to configure</string>
     <string name="ev_gps_hud_updating">Updating…</string>
+    <string name="ev_gps_change_dismiss_hint">Tap to dismiss</string>
 </resources>

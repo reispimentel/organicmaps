@@ -81,10 +81,19 @@ public final class EvGpsModels
     @Nullable
     public final Integer recommendedChargeMinutes;
     public final boolean isDestination;
+    public final double weatherFactor;
+    public final double windFactor;
+    public final double tempFactor;
+    public final double precipFactor;
+    @Nullable
+    public final String weatherSummary;
+    public final double elevationDeltaM;
 
     public StopEstimate(int index, @NonNull String label, double lat, double lon, @Nullable Double arrivalSocPercent,
                         @Nullable Double departureSocPercent, @Nullable Double distanceFromStartKm,
-                        @Nullable Integer recommendedChargeMinutes, boolean isDestination)
+                        @Nullable Integer recommendedChargeMinutes, boolean isDestination,
+                        double weatherFactor, double windFactor, double tempFactor, double precipFactor,
+                        @Nullable String weatherSummary, double elevationDeltaM)
     {
       this.index = index;
       this.label = label;
@@ -95,6 +104,12 @@ public final class EvGpsModels
       this.distanceFromStartKm = distanceFromStartKm;
       this.recommendedChargeMinutes = recommendedChargeMinutes;
       this.isDestination = isDestination;
+      this.weatherFactor = weatherFactor;
+      this.windFactor = windFactor;
+      this.tempFactor = tempFactor;
+      this.precipFactor = precipFactor;
+      this.weatherSummary = weatherSummary;
+      this.elevationDeltaM = elevationDeltaM;
     }
   }
 
@@ -179,12 +194,46 @@ public final class EvGpsModels
     }
   }
 
+  public static final class EstimateChangeEvent
+  {
+    public final double deltaSocPercent;
+    public final double newDestinationSocPercent;
+    @NonNull
+    public final String title;
+    @NonNull
+    public final String reason;
+    public final long timestampMs;
+    public final boolean isNegative;
+
+    public EstimateChangeEvent(double deltaSocPercent, double newDestinationSocPercent,
+                               @NonNull String title, @NonNull String reason,
+                               long timestampMs, boolean isNegative)
+    {
+      this.deltaSocPercent = deltaSocPercent;
+      this.newDestinationSocPercent = newDestinationSocPercent;
+      this.title = title;
+      this.reason = reason;
+      this.timestampMs = timestampMs;
+      this.isNegative = isNegative;
+    }
+  }
+
   public static final class RouteEstimateResult
   {
     @Nullable
     public final Double currentSocPercent;
     @Nullable
     public final Double destinationSocPercent;
+    @Nullable
+    public final String destinationName;
+    @Nullable
+    public final String destinationWeatherSummary;
+    public final double destinationWeatherFactor;
+    public final double destinationWindFactor;
+    public final double destinationTempFactor;
+    public final double destinationPrecipFactor;
+    public final double destinationElevationDeltaM;
+    public final double weatherImpactSocPercent;
     @Nullable
     public final Double totalDistanceKm;
     @Nullable
@@ -205,6 +254,10 @@ public final class EvGpsModels
     public final String offlineWarning;
 
     public RouteEstimateResult(@Nullable Double currentSocPercent, @Nullable Double destinationSocPercent,
+                               @Nullable String destinationName, @Nullable String destinationWeatherSummary,
+                               double destinationWeatherFactor, double destinationWindFactor,
+                               double destinationTempFactor, double destinationPrecipFactor,
+                               double destinationElevationDeltaM, double weatherImpactSocPercent,
                                @Nullable Double totalDistanceKm, @Nullable Double estimatedConsumptionKwh,
                                @NonNull List<StopEstimate> stops, @NonNull List<ChargerInfo> chargers,
                                @NonNull List<RecommendedChargingStop> recommendedChargingStops,
@@ -213,6 +266,14 @@ public final class EvGpsModels
     {
       this.currentSocPercent = currentSocPercent;
       this.destinationSocPercent = destinationSocPercent;
+      this.destinationName = destinationName;
+      this.destinationWeatherSummary = destinationWeatherSummary;
+      this.destinationWeatherFactor = destinationWeatherFactor;
+      this.destinationWindFactor = destinationWindFactor;
+      this.destinationTempFactor = destinationTempFactor;
+      this.destinationPrecipFactor = destinationPrecipFactor;
+      this.destinationElevationDeltaM = destinationElevationDeltaM;
+      this.weatherImpactSocPercent = weatherImpactSocPercent;
       this.totalDistanceKm = totalDistanceKm;
       this.estimatedConsumptionKwh = estimatedConsumptionKwh;
       this.stops = Collections.unmodifiableList(new ArrayList<>(stops));
@@ -229,9 +290,12 @@ public final class EvGpsModels
     public RouteEstimateResult withCacheState(boolean fromCache, long cacheTimestampMs,
                                               @Nullable String offlineWarning)
     {
-      return new RouteEstimateResult(currentSocPercent, destinationSocPercent, totalDistanceKm,
-                                     estimatedConsumptionKwh, stops, chargers, recommendedChargingStops, aiInsights,
-                                     rawJson, fromCache, cacheTimestampMs, offlineWarning);
+      return new RouteEstimateResult(currentSocPercent, destinationSocPercent, destinationName,
+                                     destinationWeatherSummary, destinationWeatherFactor, destinationWindFactor,
+                                     destinationTempFactor, destinationPrecipFactor, destinationElevationDeltaM,
+                                     weatherImpactSocPercent, totalDistanceKm, estimatedConsumptionKwh, stops,
+                                     chargers, recommendedChargingStops, aiInsights, rawJson, fromCache,
+                                     cacheTimestampMs, offlineWarning);
     }
   }
 
@@ -296,6 +360,14 @@ public final class EvGpsModels
     if (destinationSoc == null && destObj != null)
       destinationSoc = optDouble(destObj, "estimated_soc_percent", "arrival_soc_percent", "soc_percent", "arrival_soc",
                                  "soc", "final_soc");
+    final String destName = destObj != null ? optString(destObj, "name", "label", "title") : null;
+    final String destWeatherSummary = destObj != null ? optString(destObj, "weather_summary") : null;
+    final double destWeatherFactor = destObj != null ? optDoubleOrDefault(destObj, 1.0, "weather_factor") : 1.0;
+    final double destWindFactor = destObj != null ? optDoubleOrDefault(destObj, 1.0, "wind_factor") : 1.0;
+    final double destTempFactor = destObj != null ? optDoubleOrDefault(destObj, 1.0, "temp_factor") : 1.0;
+    final double destPrecipFactor = destObj != null ? optDoubleOrDefault(destObj, 1.0, "precip_factor") : 1.0;
+    final double destElevDelta = destObj != null ? optDoubleOrDefault(destObj, 0.0, "elevation_delta_m") : 0.0;
+    final double weatherImpactSoc = optDoubleOrDefault(summary, 0.0, "weather_impact_soc_percent");
 
     final Double totalDistanceKm = optDouble(summary, "total_distance_km", "distance_km", "totalDistanceKm");
     final Double consumptionKwh = optDouble(summary, "estimated_consumption_kwh", "consumption_kwh", "energy_kwh",
@@ -321,7 +393,14 @@ public final class EvGpsModels
         final Integer chargeMin = optInt(s, "recommended_charge_min", "charge_minutes", "charging_minutes");
         final boolean isDest = optBoolean(s, "is_destination", "destination", "isDestination")
             || "destination".equalsIgnoreCase(optString(s, "type", "kind", "role"));
-        stops.add(new StopEstimate(i, label, lat, lon, arrivalSoc, departureSoc, distFromStart, chargeMin, isDest));
+        final double wFactor = optDoubleOrDefault(s, 1.0, "weather_factor");
+        final double wiFactor = optDoubleOrDefault(s, 1.0, "wind_factor");
+        final double tFactor = optDoubleOrDefault(s, 1.0, "temp_factor");
+        final double pFactor = optDoubleOrDefault(s, 1.0, "precip_factor");
+        final String wSummary = optString(s, "weather_summary");
+        final double elevDelta = optDoubleOrDefault(s, 0.0, "elevation_delta_m");
+        stops.add(new StopEstimate(i, label, lat, lon, arrivalSoc, departureSoc, distFromStart, chargeMin, isDest,
+                                   wFactor, wiFactor, tFactor, pFactor, wSummary, elevDelta));
         if (isDest && destinationSoc == null && arrivalSoc != null)
           destinationSoc = arrivalSoc;
       }
@@ -381,8 +460,10 @@ public final class EvGpsModels
 
     final AiInsights aiInsights = parseAiInsights(root.optJSONObject("ai_insights"));
 
-    return new RouteEstimateResult(currentSoc, destinationSoc, totalDistanceKm, consumptionKwh, stops, chargers,
-                                   recommendedStops, aiInsights, rawJson, fromCache, cacheTimestampMs, offlineWarning);
+    return new RouteEstimateResult(currentSoc, destinationSoc, destName, destWeatherSummary, destWeatherFactor,
+                                   destWindFactor, destTempFactor, destPrecipFactor, destElevDelta, weatherImpactSoc,
+                                   totalDistanceKm, consumptionKwh, stops, chargers, recommendedStops, aiInsights,
+                                   rawJson, fromCache, cacheTimestampMs, offlineWarning);
   }
 
   @Nullable
@@ -472,6 +553,12 @@ public final class EvGpsModels
   {
     final Double value = optDouble(obj, keys);
     return value == null ? 0.0 : value;
+  }
+
+  private static double optDoubleOrDefault(@NonNull JSONObject obj, double fallback, @NonNull String... keys)
+  {
+    final Double value = optDouble(obj, keys);
+    return value == null ? fallback : value;
   }
 
   @Nullable

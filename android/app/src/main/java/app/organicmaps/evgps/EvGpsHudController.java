@@ -2,6 +2,8 @@ package app.organicmaps.evgps;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -26,15 +28,23 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   @ColorInt
   private static final int SOC_COLOR_DEFAULT = 0xFFFFFFFF;
 
+  private static final long CHANGE_CARD_AUTO_DISMISS_MS = 12_000L;
+
   private final Activity mActivity;
   private final EvGpsManager mManager;
+  private final Handler mHandler = new Handler(Looper.getMainLooper());
   private final View mRoot;
+  private final View mBadgeView;
   private final TextView mSocView;
   private final TextView mOfflineBadge;
   private final TextView mSubtitleView;
   private final TextView mAiInsightView;
+  private final View mChangeCard;
+  private final TextView mChangeTitleView;
+  private final TextView mChangeReasonView;
   private final int mBaseMarginTop;
   private final int mBaseMarginStart;
+  private final Runnable mDismissChangeCard = this::dismissChangeCard;
 
   private boolean mSuppressed;
 
@@ -43,10 +53,14 @@ public final class EvGpsHudController implements EvGpsManager.Listener
     mActivity = activity;
     mManager = EvGpsManager.getInstance(activity);
     mRoot = hudRoot;
+    mBadgeView = hudRoot.findViewById(R.id.ev_gps_hud_badge);
     mSocView = hudRoot.findViewById(R.id.ev_gps_hud_soc);
     mOfflineBadge = hudRoot.findViewById(R.id.ev_gps_hud_offline);
     mSubtitleView = hudRoot.findViewById(R.id.ev_gps_hud_subtitle);
     mAiInsightView = hudRoot.findViewById(R.id.ev_gps_hud_ai_insight);
+    mChangeCard = hudRoot.findViewById(R.id.ev_gps_change_card);
+    mChangeTitleView = hudRoot.findViewById(R.id.ev_gps_change_title);
+    mChangeReasonView = hudRoot.findViewById(R.id.ev_gps_change_reason);
 
     final ViewGroup.LayoutParams lp = mRoot.getLayoutParams();
     if (lp instanceof ViewGroup.MarginLayoutParams mlp)
@@ -60,14 +74,17 @@ public final class EvGpsHudController implements EvGpsManager.Listener
       mBaseMarginStart = 0;
     }
 
-    mRoot.setOnClickListener(v -> {
+    final View clickTarget = mBadgeView != null ? mBadgeView : mRoot;
+    clickTarget.setOnClickListener(v -> {
       final Intent intent = new Intent(mActivity, EvGpsSettingsActivity.class);
       mActivity.startActivity(intent);
     });
-    mRoot.setOnLongClickListener(v -> {
+    clickTarget.setOnLongClickListener(v -> {
       mManager.refreshAll(true);
       return true;
     });
+    if (mChangeCard != null)
+      mChangeCard.setOnClickListener(v -> dismissChangeCard());
   }
 
   public void onResume()
@@ -79,7 +96,38 @@ public final class EvGpsHudController implements EvGpsManager.Listener
 
   public void onPause()
   {
+    mHandler.removeCallbacks(mDismissChangeCard);
     mManager.removeListener(this);
+  }
+
+  @Override
+  @MainThread
+  public void onEstimateChanged(@NonNull EvGpsModels.EstimateChangeEvent event)
+  {
+    if (mChangeCard == null || !mManager.getPrefs().isEnabled() || mSuppressed)
+      return;
+    mHandler.removeCallbacks(mDismissChangeCard);
+    mChangeCard.setBackgroundResource(event.isNegative
+        ? R.drawable.ev_gps_change_card_neg_bg
+        : R.drawable.ev_gps_change_card_pos_bg);
+    mChangeTitleView.setText(event.title);
+    mChangeTitleView.setTextColor(event.isNegative ? 0xFFFCD34D : 0xFF34D399);
+    mChangeReasonView.setText(event.reason);
+    mChangeCard.setAlpha(0f);
+    mChangeCard.setVisibility(View.VISIBLE);
+    mChangeCard.animate().alpha(1f).setDuration(220L).start();
+    mHandler.postDelayed(mDismissChangeCard, CHANGE_CARD_AUTO_DISMISS_MS);
+  }
+
+  private void dismissChangeCard()
+  {
+    mHandler.removeCallbacks(mDismissChangeCard);
+    if (mChangeCard == null || mChangeCard.getVisibility() != View.VISIBLE)
+      return;
+    mChangeCard.animate().alpha(0f).setDuration(180L).withEndAction(() -> {
+      mChangeCard.setVisibility(View.GONE);
+      mChangeCard.setAlpha(1f);
+    }).start();
   }
 
   public void setSuppressed(boolean suppressed)

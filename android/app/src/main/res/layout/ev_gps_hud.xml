@@ -8,78 +8,133 @@
   android:layout_gravity="top|start"
   android:layout_marginStart="12dp"
   android:layout_marginTop="12dp"
-  android:background="@drawable/ev_gps_hud_bg"
-  android:clickable="true"
-  android:contentDescription="@string/ev_gps_settings_title"
-  android:elevation="6dp"
-  android:focusable="true"
-  android:orientation="vertical"
-  android:paddingStart="12dp"
-  android:paddingEnd="12dp"
-  android:paddingTop="7dp"
-  android:paddingBottom="7dp"
-  android:maxWidth="280dp">
+  android:orientation="vertical">
 
   <LinearLayout
+    android:id="@+id/ev_gps_hud_badge"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:orientation="horizontal">
+    android:background="@drawable/ev_gps_hud_bg"
+    android:clickable="true"
+    android:contentDescription="@string/ev_gps_settings_title"
+    android:elevation="6dp"
+    android:focusable="true"
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="7dp"
+    android:paddingBottom="7dp"
+    android:maxWidth="280dp">
 
-    <TextView
-      android:id="@+id/ev_gps_hud_soc"
+    <LinearLayout
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:textColor="#34D399"
-      android:textSize="14sp"
-      android:textStyle="bold"
-      android:includeFontPadding="false"
-      tools:text="⚡ 98%" />
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <TextView
+        android:id="@+id/ev_gps_hud_soc"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textColor="#34D399"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:includeFontPadding="false"
+        tools:text="⚡ 98%" />
+
+      <TextView
+        android:id="@+id/ev_gps_hud_offline"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/ev_gps_badge_offline_bg"
+        android:includeFontPadding="false"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:paddingTop="2dp"
+        android:paddingBottom="2dp"
+        android:text="@string/ev_gps_hud_offline_badge"
+        android:textColor="#FCD34D"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:visibility="visible" />
+    </LinearLayout>
 
     <TextView
-      android:id="@+id/ev_gps_hud_offline"
+      android:id="@+id/ev_gps_hud_subtitle"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
-      android:layout_marginStart="8dp"
-      android:background="@drawable/ev_gps_badge_offline_bg"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
       android:includeFontPadding="false"
-      android:paddingStart="6dp"
-      android:paddingEnd="6dp"
-      android:paddingTop="2dp"
-      android:paddingBottom="2dp"
-      android:text="@string/ev_gps_hud_offline_badge"
-      android:textColor="#FCD34D"
-      android:textSize="10sp"
-      android:textStyle="bold"
+      android:maxLines="1"
+      android:textColor="#E5E7EB"
+      android:textSize="11sp"
       android:visibility="gone"
+      tools:text="P1: 62% · Destino: 34%"
+      tools:visibility="visible" />
+
+    <TextView
+      android:id="@+id/ev_gps_hud_ai_insight"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:textColor="#93C5FD"
+      android:textSize="10sp"
+      android:visibility="gone"
+      tools:text="⚠ Chuva moderada no km 45"
       tools:visibility="visible" />
   </LinearLayout>
 
-  <TextView
-    android:id="@+id/ev_gps_hud_subtitle"
+  <LinearLayout
+    android:id="@+id/ev_gps_change_card"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:layout_marginTop="2dp"
-    android:ellipsize="end"
-    android:includeFontPadding="false"
-    android:maxLines="1"
-    android:textColor="#E5E7EB"
-    android:textSize="11sp"
+    android:layout_marginTop="8dp"
+    android:background="@drawable/ev_gps_change_card_neg_bg"
+    android:clickable="true"
+    android:elevation="8dp"
+    android:focusable="true"
+    android:maxWidth="300dp"
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp"
     android:visibility="gone"
-    tools:text="P1: 62% · Destino: 34%"
-    tools:visibility="visible" />
+    tools:visibility="visible">
 
-  <TextView
-    android:id="@+id/ev_gps_hud_ai_insight"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
-    android:layout_marginTop="2dp"
-    android:ellipsize="end"
-    android:includeFontPadding="false"
-    android:maxLines="1"
-    android:textColor="#93C5FD"
-    android:textSize="10sp"
-    android:visibility="gone"
-    tools:text="⚠ Chuva moderada no km 45"
-    tools:visibility="visible" />
+    <TextView
+      android:id="@+id/ev_gps_change_title"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:includeFontPadding="false"
+      android:textColor="#FCD34D"
+      android:textSize="12sp"
+      android:textStyle="bold"
+      tools:text="⚠ Estimativa alterada · −2%" />
+
+    <TextView
+      android:id="@+id/ev_gps_change_reason"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="3dp"
+      android:ellipsize="end"
+      android:maxLines="3"
+      android:textColor="#F3F4F6"
+      android:textSize="11.5sp"
+      tools:text="Previsão do tempo indica chuva em Anápolis (menos 2% de bateria)" />
+
+    <TextView
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="3dp"
+      android:text="@string/ev_gps_change_dismiss_hint"
+      android:textColor="#9CA3AF"
+      android:textSize="9.5sp" />
+  </LinearLayout>
 </LinearLayout>

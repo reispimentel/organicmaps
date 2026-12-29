@@ -47,6 +47,7 @@ public final class EvGpsManager
   private static final long VEHICLE_THROTTLE_MS = 30_000L;
   private static final long ROUTE_THROTTLE_MS = 15_000L;
   private static final long ROUTE_DEBOUNCE_MS = 600L;
+  private static final long CHANGE_CARD_COOLDOWN_MS = 45_000L;
 
   @ColorInt
   private static final int CHARGER_COLOR_FAST = 0xFF0E9F6E; // >= 50 kW
@@ -60,6 +61,10 @@ public final class EvGpsManager
                              @Nullable EvGpsModels.RouteEstimateResult routeEstimate,
                              boolean isLoading,
                              @Nullable String lastError);
+
+    @MainThread
+    default void onEstimateChanged(@NonNull EvGpsModels.EstimateChangeEvent event)
+    {}
   }
 
   private static volatile EvGpsManager sInstance;
@@ -88,6 +93,11 @@ public final class EvGpsManager
   private String mAutoInsertedBaseRouteKey;
   @Nullable
   private String mLastRenderedChargersSignature;
+  @Nullable
+  private EvGpsModels.RouteEstimateResult mPreviousNavEstimate;
+  @Nullable
+  private String mPreviousNavBaseRouteKey;
+  private long mLastChangeCardMs;
 
   private final Runnable mDebouncedRouteEstimate = () -> estimateActiveRoute(false);
 
@@ -284,6 +294,8 @@ public final class EvGpsManager
         mRouteEstimate = null;
         mLastRouteKey = null;
         mAutoInsertedBaseRouteKey = null;
+        mPreviousNavEstimate = null;
+        mPreviousNavBaseRouteKey = null;
         notifyAllListeners();
       }
       return;
@@ -321,6 +333,7 @@ public final class EvGpsManager
           final EvGpsModels.RouteEstimateResult parsed =
               EvGpsModels.parseRouteEstimate(responseBody, false, System.currentTimeMillis(), null);
           mCache.saveRouteEstimate(responseBody, snapshot.routeKey);
+          evaluateNavigationEstimateChange(snapshot, parsed);
           mRouteEstimate = parsed;
           mLastError = null;
           if (mPrefs.isShowChargersOnMap())
@@ -551,6 +564,153 @@ public final class EvGpsManager
     if (order != null)
       obj.put("order", order);
     return obj;
+  }
+
+  private void evaluateNavigationEstimateChange(@NonNull RouteSnapshot snapshot,
+                                                @NonNull EvGpsModels.RouteEstimateResult current)
+  {
+    final RoutingController routing = RoutingController.get();
+    final boolean isNavigating = routing.isNavigating();
+    if (!isNavigating || current.destinationSocPercent == null)
+    {
+      if (!isNavigating)
+      {
+        mPreviousNavEstimate = current;
+        mPreviousNavBaseRouteKey = snapshot.baseRouteKey;
+      }
+      return;
+    }
+
+    final EvGpsModels.RouteEstimateResult prev = mPreviousNavEstimate;
+    final String prevKey = mPreviousNavBaseRouteKey;
+    mPreviousNavEstimate = current;
+    mPreviousNavBaseRouteKey = snapshot.baseRouteKey;
+
+    if (prev == null || prev.destinationSocPercent == null || !snapshot.baseRouteKey.equals(prevKey))
+      return;
+
+    final double deltaSoc = current.destinationSocPercent - prev.destinationSocPercent;
+    final double absDelta = Math.abs(deltaSoc);
+    final long now = System.currentTimeMillis();
+    if (now - mLastChangeCardMs < CHANGE_CARD_COOLDOWN_MS)
+      return;
+
+    final boolean weatherShifted = hasSignificantWeatherShift(prev, current);
+    if (absDelta < 1.5 && !(weatherShifted && absDelta >= 1.0))
+      return;
+
+    final String destLabel = current.destinationName != null && !current.destinationName.isEmpty()
+        ? current.destinationName
+        : "destino";
+    final long roundedAbs = Math.max(1L, Math.round(absDelta));
+    final boolean isNegative = deltaSoc < 0.0;
+    final String impactText = isNegative
+        ? String.format(Locale.US, "menos %d%% de bateria", roundedAbs)
+        : String.format(Locale.US, "mais %d%% de bateria", roundedAbs);
+
+    final String reason = detectEstimateChangeReason(prev, current, destLabel, isNegative, impactText);
+    final String title = isNegative
+        ? String.format(Locale.US, "⚠ Estimativa alterada · −%d%%", roundedAbs)
+        : String.format(Locale.US, "⚡ Estimativa melhorou · +%d%%", roundedAbs);
+
+    mLastChangeCardMs = now;
+    final EvGpsModels.EstimateChangeEvent event = new EvGpsModels.EstimateChangeEvent(
+        deltaSoc, current.destinationSocPercent, title, reason, now, isNegative);
+    mMainHandler.post(() -> {
+      for (Listener listener : mListeners)
+        listener.onEstimateChanged(event);
+    });
+  }
+
+  private static boolean hasSignificantWeatherShift(@NonNull EvGpsModels.RouteEstimateResult prev,
+                                                    @NonNull EvGpsModels.RouteEstimateResult curr)
+  {
+    if (Math.abs(curr.destinationPrecipFactor - prev.destinationPrecipFactor) >= 0.02)
+      return true;
+    if (Math.abs(curr.destinationWindFactor - prev.destinationWindFactor) >= 0.03)
+      return true;
+    if (Math.abs(curr.destinationTempFactor - prev.destinationTempFactor) >= 0.02)
+      return true;
+    final int count = Math.min(prev.stops.size(), curr.stops.size());
+    for (int i = 0; i < count; i++)
+    {
+      final EvGpsModels.StopEstimate ps = prev.stops.get(i);
+      final EvGpsModels.StopEstimate cs = curr.stops.get(i);
+      if (Math.abs(cs.precipFactor - ps.precipFactor) >= 0.02
+          || Math.abs(cs.windFactor - ps.windFactor) >= 0.03
+          || Math.abs(cs.tempFactor - ps.tempFactor) >= 0.02)
+        return true;
+    }
+    return false;
+  }
+
+  @NonNull
+  private static String detectEstimateChangeReason(@NonNull EvGpsModels.RouteEstimateResult prev,
+                                                   @NonNull EvGpsModels.RouteEstimateResult curr,
+                                                   @NonNull String destLabel,
+                                                   boolean isNegative,
+                                                   @NonNull String impactText)
+  {
+    // 1. Chuva em alguma parada ou no destino
+    final int count = Math.min(prev.stops.size(), curr.stops.size());
+    for (int i = 0; i < count; i++)
+    {
+      final EvGpsModels.StopEstimate ps = prev.stops.get(i);
+      final EvGpsModels.StopEstimate cs = curr.stops.get(i);
+      if (cs.precipFactor - ps.precipFactor >= 0.02
+          || (mentionsRain(cs.weatherSummary) && !mentionsRain(ps.weatherSummary)))
+        return String.format(Locale.US, "Previsão do tempo indica chuva em %s (%s)", cs.label, impactText);
+      if (ps.precipFactor - cs.precipFactor >= 0.02
+          || (mentionsRain(ps.weatherSummary) && !mentionsRain(cs.weatherSummary)))
+        return String.format(Locale.US, "Previsão de chuva dissipada em %s (%s)", cs.label, impactText);
+    }
+    if (curr.destinationPrecipFactor - prev.destinationPrecipFactor >= 0.02
+        || (mentionsRain(curr.destinationWeatherSummary) && !mentionsRain(prev.destinationWeatherSummary)))
+      return String.format(Locale.US, "Previsão do tempo indica chuva em %s (%s)", destLabel, impactText);
+    if (prev.destinationPrecipFactor - curr.destinationPrecipFactor >= 0.02
+        || (mentionsRain(prev.destinationWeatherSummary) && !mentionsRain(curr.destinationWeatherSummary)))
+      return String.format(Locale.US, "Previsão de chuva dissipada em %s (%s)", destLabel, impactText);
+
+    // 2. Vento contrário / favorável
+    for (int i = 0; i < count; i++)
+    {
+      final EvGpsModels.StopEstimate ps = prev.stops.get(i);
+      final EvGpsModels.StopEstimate cs = curr.stops.get(i);
+      if (cs.windFactor - ps.windFactor >= 0.03)
+        return String.format(Locale.US, "Vento contrário previsto próximo a %s (%s)", cs.label, impactText);
+      if (ps.windFactor - cs.windFactor >= 0.03)
+        return String.format(Locale.US, "Vento favorável previsto próximo a %s (%s)", cs.label, impactText);
+    }
+    if (curr.destinationWindFactor - prev.destinationWindFactor >= 0.03)
+      return String.format(Locale.US, "Vento contrário previsto até %s (%s)", destLabel, impactText);
+    if (prev.destinationWindFactor - curr.destinationWindFactor >= 0.03)
+      return String.format(Locale.US, "Vento favorável previsto até %s (%s)", destLabel, impactText);
+
+    // 3. Temperatura
+    if (curr.destinationTempFactor - prev.destinationTempFactor >= 0.02)
+      return String.format(Locale.US, "Temperatura fora da faixa ideal até %s (%s)", destLabel, impactText);
+    if (prev.destinationTempFactor - curr.destinationTempFactor >= 0.02)
+      return String.format(Locale.US, "Temperatura mais favorável até %s (%s)", destLabel, impactText);
+
+    // 4. Recálculo de rota / distância / relevo
+    if (prev.totalDistanceKm != null && curr.totalDistanceKm != null
+        && Math.abs(curr.totalDistanceKm - prev.totalDistanceKm) >= 2.0)
+      return String.format(Locale.US, "Distância recalculada até %s (%s)", destLabel, impactText);
+    if (Math.abs(curr.destinationElevationDeltaM - prev.destinationElevationDeltaM) >= 40.0)
+      return String.format(Locale.US, "Alteração de relevo no trajeto até %s (%s)", destLabel, impactText);
+
+    // 5. Fallback claro
+    return isNegative
+        ? String.format(Locale.US, "Consumo real acima do esperado até %s (%s)", destLabel, impactText)
+        : String.format(Locale.US, "Consumo real abaixo do esperado até %s (%s)", destLabel, impactText);
+  }
+
+  private static boolean mentionsRain(@Nullable String summary)
+  {
+    if (summary == null)
+      return false;
+    final String lower = summary.toLowerCase(Locale.ROOT);
+    return lower.contains("chuva") || lower.contains("rain") || lower.contains("precipit");
   }
 
   private void maybeAutoInsertRecommendedChargers(@NonNull RouteSnapshot snapshot,

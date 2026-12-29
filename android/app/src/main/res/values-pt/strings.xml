@@ -1021,4 +1021,5 @@
     <string name="ev_gps_hud_rec_stops_fmt">+%1$d recarga(s)</string>
     <string name="ev_gps_hud_tap_to_configure">Toque para configurar</string>
     <string name="ev_gps_hud_updating">Atualizando…</string>
+    <string name="ev_gps_change_dismiss_hint">Toque para fechar</string>
 </resources>
