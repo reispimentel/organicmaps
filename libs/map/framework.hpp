@@ -182,6 +182,17 @@ protected:
 
   SearchMarks m_searchMarks;
 
+public:
+  struct EvSearchCharger
+  {
+    m2::PointD m_point;
+    std::string m_name;
+  };
+
+private:
+  std::vector<EvSearchCharger> m_evSearchChargers;
+  bool m_evChargingSearchActive = false;
+
   df::DrapeApi m_drapeApi;
 
   bool m_isRenderingEnabled;
@@ -559,6 +570,12 @@ public:
 
   void FillSearchResultsMarks(bool clear, search::Results const & results);
   void FillSearchResultsMarks(SearchResultsIterT beg, SearchResultsIterT end, bool clear);
+
+  void SetEvSearchChargers(std::vector<EvSearchCharger> chargers);
+  void SetEvChargingSearchActive(bool active);
+  bool IsEvChargingSearchActive() const { return m_evChargingSearchActive; }
+  void SelectEvChargerPoint(double lat, double lon, std::string const & name, std::string const & subtitle);
+  void FitViewportToEvChargersIfNeeded(bool hasOrigin, double originLat, double originLon);
 
   /// Calculate distance and direction to POI for the given position.
   /// @param[in]  point             POI's position;

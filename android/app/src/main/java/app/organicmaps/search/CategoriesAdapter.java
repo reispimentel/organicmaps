@@ -189,9 +189,9 @@ class CategoriesAdapter extends RecyclerView.Adapter<CategoriesAdapter.ViewHolde
 
       if (categoryId == R.string.category_ev_charging)
       {
-        EvGpsManager.getInstance(v.getContext()).reRenderChargersIfNeeded();
-        mListener.onSearchCategorySelected("Eletroposto ");
-        return;
+        final EvGpsManager evManager = EvGpsManager.getInstance(v.getContext());
+        evManager.syncEvChargersForSearch();
+        evManager.reRenderChargersIfNeeded();
       }
 
       /// @todo Pass the correct input language. Now the Core always matches "en" together with "m_inputLocale".

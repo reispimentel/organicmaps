@@ -15237,7 +15237,7 @@ zh-Hans:兽医
 zh-Hant:獸醫
 
 @charging_station
-en:Charger|Charging|2Charging station|Charging point|U+26A1|U+1F50C|U+1F50B
+en:Charging stations|Charger|Charging|2Charging station|Charging point|U+26A1|U+1F50C|U+1F50B
 ar:محطة شحن|شحن|شاحن
 be:4Зарадная станцыя|зарадка|электразарадка|зарадзіць
 bg:4Зарядна станция|зареждане
@@ -15265,8 +15265,8 @@ mr:चार्जिंग स्टेशन|चार्जिंग पॉ�
 nb:Ladestasjon|lader|lading
 nl:Laadpaal|oplaadpunt|laadstation
 pl:Stacja ładowania|punkt ładowania|ładowanie
-pt:Posto de carregamento|ponto de carregamento
-pt-BR:Eletroposto|estação de recarga|ponto de recarga
+pt:Eletropostos|Eletroposto|Posto de carregamento|ponto de carregamento
+pt-BR:Eletropostos|Eletroposto|estação de recarga|ponto de recarga
 ro:Stație de încărcare|punct de încărcare|încărcare
 ru:4Зарядная станция|зарядка|электрозарядка|зарядить
 sk:Nabíjacia stanica|nabíjací bod|dobíjanie

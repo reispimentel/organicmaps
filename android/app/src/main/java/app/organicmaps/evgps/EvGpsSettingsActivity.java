@@ -83,6 +83,7 @@ public class EvGpsSettingsActivity extends AppCompatActivity
       mManager.onPreferencesChanged();
       Toast.makeText(this, R.string.ev_gps_saved_toast, Toast.LENGTH_SHORT).show();
       renderCurrentStatus(null);
+      mStatusView.postDelayed(() -> renderCurrentStatus(null), 300);
     });
 
     mTestButton.setOnClickListener(v -> {
@@ -99,7 +100,9 @@ public class EvGpsSettingsActivity extends AppCompatActivity
         public void onSuccess(int count)
         {
           downloadChargersButton.setEnabled(true);
-          renderCurrentStatus(getString(R.string.ev_gps_downloaded_chargers_fmt, count));
+          final String msg = getString(R.string.ev_gps_downloaded_chargers_fmt, count);
+          renderCurrentStatus(msg);
+          mStatusView.postDelayed(() -> renderCurrentStatus(msg), 300);
         }
 
         @Override
@@ -236,6 +239,11 @@ public class EvGpsSettingsActivity extends AppCompatActivity
       if (route.aiInsights != null && !route.aiInsights.roadAlerts.isEmpty())
         sb.append("\nAlerta: ").append(route.aiInsights.roadAlerts.get(0));
     }
+
+    final int offlineCount = mManager.getOfflineChargersCount();
+    final int mapCount = mManager.getRenderedChargersCount();
+    sb.append("\nEletropostos offline: ").append(offlineCount)
+        .append(" · Marcadores no mapa: ").append(mapCount);
 
     final String lastError = mManager.getLastError();
     if (!TextUtils.isEmpty(lastError) && TextUtils.isEmpty(headline))

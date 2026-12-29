@@ -1816,13 +1816,15 @@ void Framework::FillSearchResultsMarks(SearchResultsIterT beg, SearchResultsIter
     editSession.ClearGroup(UserMark::Type::SEARCH);
   editSession.SetIsVisible(UserMark::Type::SEARCH, true);
 
+  std::vector<m2::PointD> osmPoints;
   for (auto it = beg; it != end; ++it)
   {
     auto const & r = *it;
     if (!r.HasPoint())
       continue;
 
-    auto * mark = editSession.CreateUserMark<SearchMarkPoint>(r.GetFeatureCenter());
+    auto const pt = r.GetFeatureCenter();
+    auto * mark = editSession.CreateUserMark<SearchMarkPoint>(pt);
     mark->SetMatchedName(r.GetString());
 
     if (r.GetResultType() == search::Result::Type::Feature)
@@ -1832,6 +1834,134 @@ void Framework::FillSearchResultsMarks(SearchResultsIterT beg, SearchResultsIter
       mark->SetFromType(r.GetFeatureType());
       mark->SetVisited(m_searchMarks.IsVisited(fID));
     }
+    if (clear && m_evChargingSearchActive)
+      osmPoints.push_back(pt);
+  }
+
+  if (clear && m_evChargingSearchActive && !m_evSearchChargers.empty())
+  {
+    auto const chargingType = classif().GetTypeByPath({"amenity", "charging_station", "motorcar"});
+    for (auto const & charger : m_evSearchChargers)
+    {
+      bool duplicate = false;
+      for (auto const & existing : osmPoints)
+      {
+        if (std::abs(existing.x - charger.m_point.x) < 0.002 && std::abs(existing.y - charger.m_point.y) < 0.002 &&
+            mercator::DistanceOnEarth(existing, charger.m_point) < 80.0)
+        {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate)
+        continue;
+
+      auto * mark = editSession.CreateUserMark<SearchMarkPoint>(charger.m_point);
+      mark->SetMatchedName(charger.m_name);
+      mark->SetFromType(chargingType);
+    }
+  }
+}
+
+void Framework::SetEvSearchChargers(std::vector<EvSearchCharger> chargers)
+{
+  m_evSearchChargers = std::move(chargers);
+  if (m_evChargingSearchActive)
+  {
+    search::Results const emptyResults;
+    FillSearchResultsMarks(emptyResults.begin(), emptyResults.end(), true /* clear */);
+  }
+}
+
+void Framework::SetEvChargingSearchActive(bool active)
+{
+  m_evChargingSearchActive = active;
+  if (active && !m_evSearchChargers.empty())
+  {
+    search::Results const emptyResults;
+    FillSearchResultsMarks(emptyResults.begin(), emptyResults.end(), true /* clear */);
+  }
+}
+
+void Framework::SelectEvChargerPoint(double lat, double lon, std::string const & name, std::string const & subtitle)
+{
+  place_page::BuildInfo info;
+  info.m_source = place_page::BuildInfo::Source::Search;
+  info.m_animateSelection = false;
+  info.m_mercator = mercator::FromLatLon(lat, lon);
+  info.m_match = place_page::BuildInfo::Match::Nothing;
+
+  StopLocationFollow();
+  DeactivateHotelSearchMark();
+  m_currentPlacePageInfo = BuildPlacePageInfo(info);
+  m_currentPlacePageInfo->SetCustomNames(name, subtitle);
+
+  if (m_drapeEngine)
+    m_drapeEngine->SetModelViewCenter(info.m_mercator, 16, true /* isAnim */, true /* trackVisibleViewport */);
+
+  ActivateMapSelection();
+}
+
+void Framework::FitViewportToEvChargersIfNeeded(bool hasOrigin, double originLat, double originLon)
+{
+  auto const fullViewport = GetCurrentViewport();
+  if (!fullViewport.IsValid())
+    return;
+
+  bool const hasVisibleRect = m_visibleViewport.IsValid() && !m_visibleViewport.IsEmptyInterior();
+  auto const visibleViewport =
+      hasVisibleRect ? m_currentModelView.GetTouchRect(m_visibleViewport.Center(), m_visibleViewport.SizeX() / 2,
+                                                       m_visibleViewport.SizeY() / 2)
+                     : m2::AnyRectD(fullViewport);
+
+  auto const & bm = GetBookmarkManager();
+  auto const & searchIds = bm.GetUserMarkIds(UserMark::Type::SEARCH);
+  std::vector<m2::PointD> candidates;
+  candidates.reserve(searchIds.size() + m_evSearchChargers.size());
+
+  for (auto const id : searchIds)
+  {
+    auto const * mark = bm.GetMark<SearchMarkPoint>(id);
+    if (!mark)
+      continue;
+    auto const pt = mark->GetPivot();
+    if (visibleViewport.IsPointInside(pt))
+      return;
+    candidates.push_back(pt);
+  }
+
+  for (auto const & charger : m_evSearchChargers)
+  {
+    if (visibleViewport.IsPointInside(charger.m_point))
+      return;
+    candidates.push_back(charger.m_point);
+  }
+
+  if (candidates.empty())
+    return;
+
+  m2::PointD const refPoint = hasOrigin ? mercator::FromLatLon(originLat, originLon) : fullViewport.Center();
+  std::sort(candidates.begin(), candidates.end(), [&refPoint](m2::PointD const & a, m2::PointD const & b)
+  { return mercator::DistanceOnEarth(refPoint, a) < mercator::DistanceOnEarth(refPoint, b); });
+
+  m2::RectD bbox;
+  bbox.Add(refPoint);
+  size_t added = 0;
+  for (auto const & pt : candidates)
+  {
+    double const distM = mercator::DistanceOnEarth(refPoint, pt);
+    if (added > 0 && distM > 150000.0)
+      break;
+    bbox.Add(pt);
+    if (++added >= 5)
+      break;
+  }
+
+  if (added > 0 && bbox.IsValid())
+  {
+    bbox.Scale(1.35);
+    StopLocationFollow();
+    ShowRect(bbox, true /* animation */, true /* useVisibleViewport */);
   }
 }
 
@@ -4057,6 +4187,7 @@ void Framework::ShowViewportSearchResults(SearchResultsIterT begin, SearchResult
 
 void Framework::ClearViewportSearchResults()
 {
+  m_evChargingSearchActive = false;
   GetBookmarkManager().GetEditSession().ClearGroup(UserMark::Type::SEARCH);
 }
 

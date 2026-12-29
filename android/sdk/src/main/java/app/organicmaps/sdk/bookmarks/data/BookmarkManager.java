@@ -336,6 +336,13 @@ public enum BookmarkManager {
     nativeChangeBookmarksAndTracksColor(bookmarkIds, trackIds, areaIds, color);
   }
 
+  public int replaceCategoryChargers(long categoryId, @NonNull double[] lats, @NonNull double[] lons,
+                                     @NonNull String[] names, @NonNull String[] descriptions,
+                                     @NonNull @ColorInt int[] colors, boolean visible)
+  {
+    return nativeReplaceCategoryChargers(categoryId, lats, lons, names, descriptions, colors, visible);
+  }
+
   public long createCategory(@NonNull String name)
   {
     return nativeCreateCategory(name);
@@ -678,6 +685,11 @@ public enum BookmarkManager {
 
   private static native void nativeChangeBookmarksAndTracksColor(@NonNull long[] bookmarkIds, @NonNull long[] trackIds,
                                                                  @NonNull long[] areaIds, @ColorInt int color);
+
+  private static native int nativeReplaceCategoryChargers(long categoryId, @NonNull double[] lats,
+                                                          @NonNull double[] lons, @NonNull String[] names,
+                                                          @NonNull String[] descriptions,
+                                                          @NonNull @ColorInt int[] colors, boolean visible);
 
   /**
    * @return category Id

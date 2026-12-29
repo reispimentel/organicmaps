@@ -18,6 +18,7 @@
 #include "base/macros.hpp"
 #include "base/string_utils.hpp"
 
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -615,6 +616,85 @@ JNIEXPORT void JNICALL
 Java_app_organicmaps_sdk_bookmarks_data_BookmarkManager_nativeRemoveElevationActiveChangedListener(JNIEnv *, jclass)
 {
   frm()->GetBookmarkManager().SetElevationActivePointChangedCallback(nullptr);
+}
+
+JNIEXPORT jint Java_app_organicmaps_sdk_bookmarks_data_BookmarkManager_nativeReplaceCategoryChargers(
+    JNIEnv * env, jclass, jlong catId, jdoubleArray jLats, jdoubleArray jLons, jobjectArray jNames,
+    jobjectArray jDescriptions, jintArray jColors, jboolean visible)
+{
+  auto & bmMng = frm()->GetBookmarkManager();
+  auto const groupId = static_cast<kml::MarkGroupId>(catId);
+  if (!bmMng.HasBmCategory(groupId))
+    return 0;
+
+  jsize const count = jLats != nullptr ? env->GetArrayLength(jLats) : 0;
+  if (count <= 0)
+  {
+    auto editSession = bmMng.GetEditSession();
+    editSession.ClearGroup(groupId);
+    editSession.SetIsVisible(groupId, static_cast<bool>(visible));
+    return 0;
+  }
+
+  if (jLons == nullptr || jNames == nullptr || jDescriptions == nullptr || jColors == nullptr ||
+      env->GetArrayLength(jLons) != count || env->GetArrayLength(jNames) != count ||
+      env->GetArrayLength(jDescriptions) != count || env->GetArrayLength(jColors) != count)
+  {
+    return 0;
+  }
+
+  jdouble * lats = env->GetDoubleArrayElements(jLats, nullptr);
+  jdouble * lons = env->GetDoubleArrayElements(jLons, nullptr);
+  jint * colors = env->GetIntArrayElements(jColors, nullptr);
+
+  jint createdCount = 0;
+  if (lats != nullptr && lons != nullptr && colors != nullptr)
+  {
+    auto editSession = bmMng.GetEditSession();
+    editSession.ClearGroup(groupId);
+
+    auto const now = kml::TimestampClock::now();
+    for (jsize i = 0; i < count; ++i)
+    {
+      double const lat = static_cast<double>(lats[i]);
+      double const lon = static_cast<double>(lons[i]);
+      if (std::isnan(lat) || std::isnan(lon) || lat < -85.0 || lat > 85.0 || lon < -180.0 || lon > 180.0)
+        continue;
+
+      jni::TScopedLocalRef jName(env, env->GetObjectArrayElement(jNames, i));
+      jni::TScopedLocalRef jDesc(env, env->GetObjectArrayElement(jDescriptions, i));
+      std::string const name = jName.get() != nullptr ? jni::ToNativeString(env, static_cast<jstring>(jName.get())) : "";
+      std::string const desc = jDesc.get() != nullptr ? jni::ToNativeString(env, static_cast<jstring>(jDesc.get())) : "";
+
+      kml::BookmarkData bmData;
+      bmData.m_point = mercator::FromLatLon(lat, lon);
+      kml::SetDefaultStr(bmData.m_name, name);
+      kml::SetDefaultStr(bmData.m_description, desc);
+      bmData.m_color = kml::MakeCustomBookmarkColorData(dp::Color::FromARGB(static_cast<uint32_t>(colors[i])));
+      bmData.m_icon = kml::BookmarkIcon::ChargingStation;
+      bmData.m_timestamp = now;
+      bmData.m_viewportScale = 14;
+      bmData.m_properties["CustomImage"] = "1,bookmark-default-xs;7,bookmark-default-s;10,bookmark-charging_station-m";
+
+      auto * created = editSession.CreateBookmark(std::move(bmData));
+      if (created != nullptr)
+      {
+        editSession.AttachBookmark(created->GetId(), groupId);
+        ++createdCount;
+      }
+    }
+
+    editSession.SetIsVisible(groupId, static_cast<bool>(visible) && createdCount > 0);
+  }
+
+  if (lats != nullptr)
+    env->ReleaseDoubleArrayElements(jLats, lats, JNI_ABORT);
+  if (lons != nullptr)
+    env->ReleaseDoubleArrayElements(jLons, lons, JNI_ABORT);
+  if (colors != nullptr)
+    env->ReleaseIntArrayElements(jColors, colors, JNI_ABORT);
+
+  return createdCount;
 }
 
 JNIEXPORT jboolean JNICALL

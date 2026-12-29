@@ -300,6 +300,30 @@ public enum SearchEngine implements SearchListener, MapSearchListener,
     nativeUpdateViewportWithLastResults();
   }
 
+  @MainThread
+  public void setEvSearchChargers(@NonNull double[] lats, @NonNull double[] lons, @NonNull String[] names)
+  {
+    nativeSetEvSearchChargers(lats, lons, names);
+  }
+
+  @MainThread
+  public void setEvChargingSearchActive(boolean active)
+  {
+    nativeSetEvChargingSearchActive(active);
+  }
+
+  @MainThread
+  public void selectEvChargerPoint(double lat, double lon, @NonNull String name, @NonNull String subtitle)
+  {
+    nativeSelectEvChargerPoint(lat, lon, name, subtitle);
+  }
+
+  @MainThread
+  public void fitViewportToEvChargersIfNeeded(boolean hasOrigin, double lat, double lon)
+  {
+    nativeFitViewportToEvChargersIfNeeded(hasOrigin, lat, lon);
+  }
+
   /**
    * Returns the last delivered ordinary result snapshot, or {@code null} after cancellation or before results.
    * Treat the returned array as read-only.
@@ -359,4 +383,14 @@ public enum SearchEngine implements SearchListener, MapSearchListener,
   private static native void nativeCancelInteractiveSearch();
 
   private static native void nativeCancelAllSearches();
+
+  private static native void nativeSetEvSearchChargers(@NonNull double[] lats, @NonNull double[] lons,
+                                                       @NonNull String[] names);
+
+  private static native void nativeSetEvChargingSearchActive(boolean active);
+
+  private static native void nativeSelectEvChargerPoint(double lat, double lon, @NonNull String name,
+                                                        @NonNull String subtitle);
+
+  private static native void nativeFitViewportToEvChargersIfNeeded(boolean hasOrigin, double lat, double lon);
 }

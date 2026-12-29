@@ -31,6 +31,8 @@ import androidx.viewpager.widget.ViewPager;
 import app.organicmaps.MwmApplication;
 import app.organicmaps.R;
 import app.organicmaps.downloader.CountrySuggestFragment;
+import app.organicmaps.evgps.EvGpsManager;
+import app.organicmaps.evgps.EvGpsModels;
 import app.organicmaps.maplayer.MapButtonsViewModel;
 import app.organicmaps.routing.RoutePointLabels;
 import app.organicmaps.sdk.Framework;
@@ -40,11 +42,13 @@ import app.organicmaps.sdk.location.LocationListener;
 import app.organicmaps.sdk.location.LocationState;
 import app.organicmaps.sdk.routing.RouteMarkType;
 import app.organicmaps.sdk.routing.RoutingController;
+import app.organicmaps.sdk.search.Popularity;
 import app.organicmaps.sdk.search.SearchEngine;
 import app.organicmaps.sdk.search.SearchListener;
 import app.organicmaps.sdk.search.SearchRecents;
 import app.organicmaps.sdk.search.SearchResult;
 import app.organicmaps.sdk.util.Config;
+import app.organicmaps.sdk.util.Distance;
 import app.organicmaps.sdk.util.Language;
 import app.organicmaps.sdk.util.SharedPropertiesUtils;
 import app.organicmaps.util.UiUtils;
@@ -55,7 +59,10 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.tabs.TabLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 
 public class SearchFragment extends Fragment implements SearchListener, CategoriesAdapter.CategoriesUiListener
 {
@@ -200,6 +207,8 @@ public class SearchFragment extends Fragment implements SearchListener, Categori
   // observer instance, so a fresh lambda would stack up another observer on each foreground.
   private final Observer<Integer> mMyPositionModeObserver = mode -> updatePickerRowsIfPicking();
   private boolean mSearchRunning;
+  private final IdentityHashMap<SearchResult, Integer> mNativeResultIndexMap = new IdentityHashMap<>();
+  private boolean mEvViewportFittedForCurrentQuery;
 
   private static boolean doShowDownloadSuggest()
   {
@@ -691,13 +700,53 @@ public class SearchFragment extends Fragment implements SearchListener, Categori
       return;
     }
 
+    if (isEvChargingQuery(query))
+    {
+      final Integer nativeIndex = mNativeResultIndexMap.get(result);
+      if (nativeIndex != null)
+      {
+        SearchEngine.INSTANCE.selectResult(nativeIndex);
+        return;
+      }
+      final String subtitle = result.description != null && !TextUtils.isEmpty(result.description.description)
+          ? result.description.description
+          : "Eletroposto · EV GPS Plus";
+      EvGpsManager.getInstance(requireContext()).openChargerOnMap(result.lat, result.lon, result.name, subtitle);
+      return;
+    }
+
     SearchEngine.INSTANCE.selectResult(resultIndex);
   }
 
   private void onSearchEnd()
   {
     if (mSearchRunning && isAdded())
+    {
+      if (isEvChargingQuery(getQuery()))
+      {
+        if (mSearchAdapter.getItemCount() == 0)
+          refreshSearchResults(new SearchResult[0]);
+        if (!mEvViewportFittedForCurrentQuery && !RoutingController.get().isNavigating())
+        {
+          mEvViewportFittedForCurrentQuery = true;
+          boolean hasLocation = mLastPosition.valid;
+          double lat = mLastPosition.lat;
+          double lon = mLastPosition.lon;
+          if (!hasLocation)
+          {
+            final Location saved = MwmApplication.from(requireContext()).getLocationHelper().getSavedLocation();
+            if (saved != null)
+            {
+              hasLocation = true;
+              lat = saved.getLatitude();
+              lon = saved.getLongitude();
+            }
+          }
+          SearchEngine.INSTANCE.fitViewportToEvChargersIfNeeded(hasLocation, lat, lon);
+        }
+      }
       updateSearchView();
+    }
   }
 
   private void updateSearchView()
@@ -751,8 +800,16 @@ public class SearchFragment extends Fragment implements SearchListener, Categori
         (request != null && request.locale != null) ? request.locale : Language.getKeyboardLocale(requireContext());
     mSearchViewModel.clearPendingRequest();
 
-    SearchEngine.INSTANCE.setQuery(getQuery());
-    boolean started = SearchEngine.INSTANCE.searchInteractive(getQuery(), isCategory(), locale, System.nanoTime(),
+    final String query = getQuery();
+    final boolean evChargingQuery = isEvChargingQuery(query);
+    mEvViewportFittedForCurrentQuery = false;
+    mNativeResultIndexMap.clear();
+    if (evChargingQuery)
+      EvGpsManager.getInstance(requireContext()).syncEvChargersForSearch();
+    SearchEngine.INSTANCE.setEvChargingSearchActive(evChargingQuery);
+
+    SearchEngine.INSTANCE.setQuery(query);
+    boolean started = SearchEngine.INSTANCE.searchInteractive(query, isCategory(), locale, System.nanoTime(),
                                                               true /* isMapAndTable */, hasLocation, lat, lon);
     if (!started)
     {
@@ -806,8 +863,151 @@ public class SearchFragment extends Fragment implements SearchListener, Categori
     mSearchRunning = true;
     hideShimmer();
     updateFrames();
-    mSearchAdapter.refreshData(results);
+    final SearchResult[] displayResults = isEvChargingQuery(getQuery())
+        ? mergeEvChargerSearchResults(results)
+        : results;
+    if (!isEvChargingQuery(getQuery()))
+      mNativeResultIndexMap.clear();
+    mSearchAdapter.refreshData(displayResults);
     mToolbarController.showProgress(true);
+  }
+
+  private static boolean isEvChargingQuery(@Nullable String query)
+  {
+    if (TextUtils.isEmpty(query))
+      return false;
+    final String normalized = query.trim().toLowerCase(Locale.ROOT);
+    return normalized.contains("eletropost")
+        || normalized.contains("charging")
+        || normalized.contains("recarga")
+        || normalized.contains("carregamento")
+        || normalized.contains("ev charger");
+  }
+
+  @NonNull
+  private SearchResult[] mergeEvChargerSearchResults(@NonNull SearchResult[] nativeResults)
+  {
+    mNativeResultIndexMap.clear();
+    final List<EvGpsModels.ChargerInfo> evChargers = EvGpsManager.getInstance(requireContext()).getAllKnownChargers();
+    if (evChargers.isEmpty())
+    {
+      for (int i = 0; i < nativeResults.length; i++)
+        mNativeResultIndexMap.put(nativeResults[i], i);
+      return nativeResults;
+    }
+
+    boolean hasRef = mLastPosition.valid;
+    double refLat = mLastPosition.lat;
+    double refLon = mLastPosition.lon;
+    if (!hasRef)
+    {
+      final Location saved = MwmApplication.from(requireContext()).getLocationHelper().getSavedLocation();
+      if (saved != null)
+      {
+        hasRef = true;
+        refLat = saved.getLatitude();
+        refLon = saved.getLongitude();
+      }
+    }
+
+    final List<SearchResult> combined = new ArrayList<>(nativeResults.length + Math.min(evChargers.size(), 120));
+    for (int i = 0; i < nativeResults.length; i++)
+    {
+      final SearchResult r = nativeResults[i];
+      if (r != null)
+      {
+        mNativeResultIndexMap.put(r, i);
+        combined.add(r);
+      }
+    }
+
+    final List<EvGpsModels.ChargerInfo> sortedEv = new ArrayList<>(evChargers);
+    if (hasRef)
+    {
+      final double lat0 = refLat;
+      final double lon0 = refLon;
+      sortedEv.sort(Comparator.comparingDouble(c -> distanceMeters(lat0, lon0, c.lat, c.lon)));
+    }
+
+    int addedEv = 0;
+    for (EvGpsModels.ChargerInfo charger : sortedEv)
+    {
+      if (addedEv >= 120)
+        break;
+      boolean duplicate = false;
+      for (SearchResult existing : nativeResults)
+      {
+        if (existing != null && existing.type == SearchResult.TYPE_RESULT
+            && distanceMeters(existing.lat, existing.lon, charger.lat, charger.lon) < 80.0)
+        {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate)
+        continue;
+
+      final Distance dist = hasRef
+          ? buildFormattedDistance(distanceMeters(refLat, refLon, charger.lat, charger.lon))
+          : Distance.EMPTY;
+      final StringBuilder descBuilder = new StringBuilder("Eletroposto");
+      if (charger.powerKw != null && charger.powerKw > 0)
+        descBuilder.append(String.format(Locale.US, " · %.0f kW", charger.powerKw));
+      if (!TextUtils.isEmpty(charger.operator))
+        descBuilder.append(" · ").append(charger.operator);
+      if (!TextUtils.isEmpty(charger.connectors))
+        descBuilder.append(" · ").append(charger.connectors);
+      final String region = !TextUtils.isEmpty(charger.address) ? charger.address : "EV GPS Plus";
+      final SearchResult.Description desc = new SearchResult.Description(
+          "Eletroposto", region, dist, descBuilder.toString(),
+          SearchResult.OPEN_NOW_UNKNOWN, 0, 0, false);
+      combined.add(new SearchResult(
+          EvGpsManager.formatChargerTitle(charger), desc, charger.lat, charger.lon,
+          new int[0], new int[0], Popularity.defaultInstance()));
+      addedEv++;
+    }
+
+    if (hasRef)
+    {
+      final double lat0 = refLat;
+      final double lon0 = refLon;
+      combined.sort((a, b) -> {
+        final boolean aSuggest = a.type != SearchResult.TYPE_RESULT;
+        final boolean bSuggest = b.type != SearchResult.TYPE_RESULT;
+        if (aSuggest != bSuggest)
+          return aSuggest ? -1 : 1;
+        return Double.compare(distanceMeters(lat0, lon0, a.lat, a.lon),
+                              distanceMeters(lat0, lon0, b.lat, b.lon));
+      });
+    }
+
+    return combined.toArray(new SearchResult[0]);
+  }
+
+  @NonNull
+  private static Distance buildFormattedDistance(double meters)
+  {
+    if (meters < 1000.0)
+    {
+      final long rounded = Math.max(10L, Math.round(meters / 10.0) * 10L);
+      return new Distance(rounded, String.valueOf(rounded), (byte) Distance.Units.Meters.ordinal());
+    }
+    final double km = meters / 1000.0;
+    final String text = km >= 100.0
+        ? String.format(Locale.getDefault(), "%.0f", km)
+        : String.format(Locale.getDefault(), "%.1f", km);
+    return new Distance(km, text, (byte) Distance.Units.Kilometers.ordinal());
+  }
+
+  private static double distanceMeters(double lat1, double lon1, double lat2, double lon2)
+  {
+    final double r = 6371000.0;
+    final double dLat = Math.toRadians(lat2 - lat1);
+    final double dLon = Math.toRadians(lon2 - lon1);
+    final double a = Math.sin(dLat / 2.0) * Math.sin(dLat / 2.0)
+        + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+        * Math.sin(dLon / 2.0) * Math.sin(dLon / 2.0);
+    return r * 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
   }
 
   public boolean onBackPressed()

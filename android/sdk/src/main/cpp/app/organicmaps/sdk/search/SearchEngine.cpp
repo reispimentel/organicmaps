@@ -20,6 +20,7 @@
 #include "defines.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
@@ -160,7 +161,11 @@ void OnResults(search::Results results, jlong timestamp, bool isMapAndTable, boo
   {
     env->CallVoidMethod(g_javaListener, g_endResultsId, timestamp);
     if (isMapAndTable && results.IsEndedNormal())
+    {
+      if (g_framework->NativeFramework()->IsEvChargingSearchActive())
+        g_framework->NativeFramework()->FillSearchResultsMarks(true /* clear */, g_results);
       g_framework->NativeFramework()->GetSearchAPI().PokeSearchInViewport();
+    }
   }
 }
 
@@ -364,5 +369,63 @@ JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeCancelInteract
 JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeCancelAllSearches(JNIEnv * env, jclass clazz)
 {
   g_framework->NativeFramework()->GetSearchAPI().CancelAllSearches();
+}
+
+JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeSetEvSearchChargers(JNIEnv * env, jclass,
+                                                                                       jdoubleArray jLats,
+                                                                                       jdoubleArray jLons,
+                                                                                       jobjectArray jNames)
+{
+  std::vector<Framework::EvSearchCharger> chargers;
+  jsize const count = jLats != nullptr ? env->GetArrayLength(jLats) : 0;
+  if (count > 0 && jLons != nullptr && jNames != nullptr && env->GetArrayLength(jLons) == count &&
+      env->GetArrayLength(jNames) == count)
+  {
+    jdouble * lats = env->GetDoubleArrayElements(jLats, nullptr);
+    jdouble * lons = env->GetDoubleArrayElements(jLons, nullptr);
+    if (lats != nullptr && lons != nullptr)
+    {
+      chargers.reserve(static_cast<size_t>(count));
+      for (jsize i = 0; i < count; ++i)
+      {
+        double const lat = static_cast<double>(lats[i]);
+        double const lon = static_cast<double>(lons[i]);
+        if (std::isnan(lat) || std::isnan(lon) || lat < -85.0 || lat > 85.0 || lon < -180.0 || lon > 180.0)
+          continue;
+        jni::TScopedLocalRef jName(env, env->GetObjectArrayElement(jNames, i));
+        std::string name = jName.get() != nullptr ? jni::ToNativeString(env, static_cast<jstring>(jName.get())) : "";
+        chargers.push_back({mercator::FromLatLon(lat, lon), std::move(name)});
+      }
+    }
+    if (lats != nullptr)
+      env->ReleaseDoubleArrayElements(jLats, lats, JNI_ABORT);
+    if (lons != nullptr)
+      env->ReleaseDoubleArrayElements(jLons, lons, JNI_ABORT);
+  }
+  g_framework->NativeFramework()->SetEvSearchChargers(std::move(chargers));
+}
+
+JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeSetEvChargingSearchActive(JNIEnv *, jclass,
+                                                                                           jboolean active)
+{
+  g_framework->NativeFramework()->SetEvChargingSearchActive(static_cast<bool>(active));
+}
+
+JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeSelectEvChargerPoint(JNIEnv * env, jclass,
+                                                                                        jdouble lat, jdouble lon,
+                                                                                        jstring jName,
+                                                                                        jstring jSubtitle)
+{
+  std::string const name = jName != nullptr ? jni::ToNativeString(env, jName) : "";
+  std::string const subtitle = jSubtitle != nullptr ? jni::ToNativeString(env, jSubtitle) : "";
+  g_framework->NativeFramework()->SelectEvChargerPoint(static_cast<double>(lat), static_cast<double>(lon), name,
+                                                       subtitle);
+}
+
+JNIEXPORT void Java_app_organicmaps_sdk_search_SearchEngine_nativeFitViewportToEvChargersIfNeeded(
+    JNIEnv *, jclass, jboolean hasOrigin, jdouble lat, jdouble lon)
+{
+  g_framework->NativeFramework()->FitViewportToEvChargersIfNeeded(static_cast<bool>(hasOrigin),
+                                                                  static_cast<double>(lat), static_cast<double>(lon));
 }
 }  // extern "C"
