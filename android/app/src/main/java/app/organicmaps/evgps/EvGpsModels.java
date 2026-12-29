@@ -477,6 +477,36 @@ public final class EvGpsModels
                                    rawJson, fromCache, cacheTimestampMs, offlineWarning);
   }
 
+  @NonNull
+  public static List<ChargerInfo> parseChargersList(@NonNull String rawJson) throws JSONException
+  {
+    final JSONObject root = new JSONObject(rawJson);
+    final List<ChargerInfo> chargers = new ArrayList<>();
+    final JSONArray chargersArray = optArray(root, "chargers", "charging_stations", "stations", "ev_chargers");
+    if (chargersArray == null)
+      return chargers;
+    for (int i = 0; i < chargersArray.length(); i++)
+    {
+      final JSONObject c = chargersArray.optJSONObject(i);
+      if (c == null)
+        continue;
+      final Double lat = optDouble(c, "lat", "latitude");
+      final Double lon = optDouble(c, "lon", "lng", "longitude");
+      if (lat == null || lon == null || (lat == 0.0 && lon == 0.0))
+        continue;
+      final String id = optStringOrDefault(c, "charger-" + i, "id", "station_id", "ocm_id", "uuid");
+      final String name = optStringOrDefault(c, "Eletroposto " + (i + 1), "name", "title", "station_name");
+      final Double powerKw = optDouble(c, "power_kw", "max_power_kw", "kw", "powerKw");
+      final String operator = optString(c, "operator", "network", "operator_name", "provider");
+      final String connectors = extractConnectors(c);
+      final Double distKm = optDouble(c, "distance_from_route_km", "distance_km", "detour_km", "offset_km");
+      final String status = optString(c, "status", "availability", "operational_status");
+      final String address = optString(c, "address", "location_address", "vicinity");
+      chargers.add(new ChargerInfo(id, name, lat, lon, powerKw, operator, connectors, distKm, status, address));
+    }
+    return chargers;
+  }
+
   @Nullable
   private static AiInsights parseAiInsights(@Nullable JSONObject obj)
   {

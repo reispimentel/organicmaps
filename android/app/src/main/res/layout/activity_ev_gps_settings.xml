@@ -140,6 +140,13 @@
       </LinearLayout>
 
       <Button
+        android:id="@+id/ev_gps_btn_download_chargers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/ev_gps_download_chargers_button" />
+
+      <Button
         android:id="@+id/ev_gps_btn_clear_cache"
         style="?attr/borderlessButtonStyle"
         android:layout_width="wrap_content"

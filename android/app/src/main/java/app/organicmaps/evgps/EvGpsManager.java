@@ -81,6 +81,8 @@ public final class EvGpsManager
   private EvGpsModels.VehicleState mVehicleState;
   @Nullable
   private EvGpsModels.RouteEstimateResult mRouteEstimate;
+  @NonNull
+  private List<EvGpsModels.ChargerInfo> mOfflineChargers = new ArrayList<>();
   @Nullable
   private String mLastError;
   private boolean mVehicleLoading;
@@ -410,7 +412,7 @@ public final class EvGpsManager
           mRouteEstimate = parsed;
           mLastError = null;
           if (mPrefs.isShowChargersOnMap())
-            renderChargersOnMap(parsed.chargers);
+            renderChargersOnMap(mergeWithOfflineChargers(parsed.chargers));
           else
             clearChargersFromMap();
           maybeAutoInsertRecommendedChargers(snapshot, parsed);
@@ -453,7 +455,7 @@ public final class EvGpsManager
     final EvGpsModels.AiInsights ai = result.aiInsights;
     final String body;
     final boolean isNegative;
-    if (ai != null && !ai.roadAlerts.isEmpty())
+    if (ai != null && !ai.roadAlerts.isEmpty() && !isEmptyNegativeAlert(ai.roadAlerts.get(0)))
     {
       body = ai.roadAlerts.get(0);
       isNegative = true;
@@ -477,12 +479,80 @@ public final class EvGpsManager
         0.0, destSoc, "✦ Análise da IA atualizada", body, System.currentTimeMillis(), isNegative));
   }
 
+  private static boolean isEmptyNegativeAlert(@Nullable String text)
+  {
+    if (text == null)
+      return true;
+    final String lower = text.toLowerCase(Locale.ROOT);
+    return lower.contains("nenhum alerta específico") || lower.contains("sem alertas específicos");
+  }
+
   private void emitEstimateCard(@NonNull EvGpsModels.EstimateChangeEvent event)
   {
     mMainHandler.post(() -> {
       for (Listener listener : mListeners)
         listener.onEstimateChanged(event);
     });
+  }
+
+  public interface DownloadChargersCallback
+  {
+    void onSuccess(int count);
+    void onError(@NonNull String message);
+  }
+
+  public void downloadOfflineChargers(@NonNull DownloadChargersCallback callback)
+  {
+    mApiClient.downloadOfflineChargers(150.0, true, new EvGpsApiClient.ApiCallback() {
+      @Override
+      public void onSuccess(@NonNull String responseBody)
+      {
+        try
+        {
+          final List<EvGpsModels.ChargerInfo> list = EvGpsModels.parseChargersList(responseBody);
+          mCache.saveOfflineChargers(responseBody);
+          mOfflineChargers = list;
+          mLastRenderedChargersSignature = null;
+          if (mPrefs.isShowChargersOnMap())
+            renderChargersOnMap(mergeWithOfflineChargers(mRouteEstimate != null ? mRouteEstimate.chargers : null));
+          callback.onSuccess(list.size());
+        }
+        catch (JSONException e)
+        {
+          callback.onError("Resposta inválida do servidor");
+        }
+      }
+
+      @Override
+      public void onError(int httpCode, @NonNull String message)
+      {
+        callback.onError(message);
+      }
+    });
+  }
+
+  @NonNull
+  private List<EvGpsModels.ChargerInfo> mergeWithOfflineChargers(
+      @Nullable List<EvGpsModels.ChargerInfo> routeChargers)
+  {
+    final List<EvGpsModels.ChargerInfo> merged = new ArrayList<>();
+    if (routeChargers != null)
+      merged.addAll(routeChargers);
+    for (EvGpsModels.ChargerInfo off : mOfflineChargers)
+    {
+      boolean dup = false;
+      for (EvGpsModels.ChargerInfo ex : merged)
+      {
+        if (ex.id.equals(off.id) || haversineKm(ex.lat, ex.lon, off.lat, off.lon) < 0.08)
+        {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup)
+        merged.add(off);
+    }
+    return merged;
   }
 
   public void reRenderChargersIfNeeded()
@@ -492,9 +562,10 @@ public final class EvGpsManager
       clearChargersFromMap();
       return;
     }
-    final EvGpsModels.RouteEstimateResult estimate = mRouteEstimate;
-    if (estimate != null && !estimate.chargers.isEmpty())
-      renderChargersOnMap(estimate.chargers);
+    final List<EvGpsModels.ChargerInfo> all =
+        mergeWithOfflineChargers(mRouteEstimate != null ? mRouteEstimate.chargers : null);
+    if (!all.isEmpty())
+      renderChargersOnMap(all);
   }
 
   private void clearChargersFromMap()
@@ -527,6 +598,19 @@ public final class EvGpsManager
       catch (JSONException e)
       {
         Logger.w(TAG, "Cache de estimativa de rota inválido", e);
+      }
+    }
+
+    final EvGpsCache.Entry chargersEntry = mCache.loadOfflineChargers();
+    if (chargersEntry != null)
+    {
+      try
+      {
+        mOfflineChargers = EvGpsModels.parseChargersList(chargersEntry.json);
+      }
+      catch (JSONException e)
+      {
+        Logger.w(TAG, "Cache de eletropostos offline inválido", e);
       }
     }
   }
@@ -909,27 +993,49 @@ public final class EvGpsManager
         if (existingIds.length > 0)
           BookmarkManager.INSTANCE.deleteBookmarksAndTracks(existingIds, new long[0], new long[0]);
 
+        final List<Long> fastIds = new ArrayList<>();
+        final List<Long> stdIds = new ArrayList<>();
+
         for (EvGpsModels.ChargerInfo charger : chargers)
         {
           final Bookmark created = BookmarkManager.INSTANCE.addNewBookmark(charger.lat, charger.lon);
           if (created == null)
             continue;
           final long bookmarkId = created.getBookmarkId();
-          if (created.getCategoryId() != categoryId)
-            created.setCategoryId(categoryId);
-
           final BookmarkInfo info = BookmarkManager.INSTANCE.getBookmarkInfo(bookmarkId);
-          if (info == null)
-            continue;
+          final boolean isFast = charger.powerKw != null && charger.powerKw >= 50.0;
+          if (info != null)
+          {
+            final String title = formatChargerTitle(charger);
+            final String description = formatChargerDescription(charger);
+            final int color = isFast ? CHARGER_COLOR_FAST : CHARGER_COLOR_STANDARD;
+            final Icon currentIcon = info.getIcon();
+            final Icon newIcon = new Icon(color, currentIcon.getType());
+            info.update(title, newIcon, description);
+          }
+          if (isFast)
+            fastIds.add(bookmarkId);
+          else
+            stdIds.add(bookmarkId);
+        }
 
-          final String title = formatChargerTitle(charger);
-          final String description = formatChargerDescription(charger);
-          final int color = charger.powerKw != null && charger.powerKw >= 50.0
-              ? CHARGER_COLOR_FAST
-              : CHARGER_COLOR_STANDARD;
-          final Icon currentIcon = info.getIcon();
-          final Icon newIcon = new Icon(color, currentIcon.getType());
-          info.update(title, newIcon, description);
+        if (!fastIds.isEmpty())
+        {
+          final long[] ids = toLongArray(fastIds);
+          BookmarkManager.INSTANCE.moveBookmarksAndTracks(ids, new long[0], new long[0], categoryId);
+          BookmarkManager.INSTANCE.changeBookmarksAndTracksColor(ids, new long[0], new long[0], CHARGER_COLOR_FAST);
+        }
+        if (!stdIds.isEmpty())
+        {
+          final long[] ids = toLongArray(stdIds);
+          BookmarkManager.INSTANCE.moveBookmarksAndTracks(ids, new long[0], new long[0], categoryId);
+          BookmarkManager.INSTANCE.changeBookmarksAndTracksColor(ids, new long[0], new long[0], CHARGER_COLOR_STANDARD);
+        }
+
+        if (!chargers.isEmpty())
+        {
+          final BookmarkCategory updatedCat = BookmarkManager.INSTANCE.getCategoryById(categoryId);
+          updatedCat.setVisibility(true);
         }
 
         mLastRenderedChargersSignature = signature;
@@ -940,6 +1046,15 @@ public final class EvGpsManager
         Logger.w(TAG, "Falha ao atualizar bookmarks de eletropostos", t);
       }
     });
+  }
+
+  @NonNull
+  private static long[] toLongArray(@NonNull List<Long> list)
+  {
+    final long[] arr = new long[list.size()];
+    for (int i = 0; i < list.size(); i++)
+      arr[i] = list.get(i);
+    return arr;
   }
 
   private static long findOrCreateChargersCategory(boolean createIfMissing)

@@ -21,6 +21,9 @@ public final class EvGpsCache
   private static final String KEY_ROUTE_TS = "route_ts";
   private static final String KEY_ROUTE_KEY = "route_key";
 
+  private static final String KEY_CHARGERS_JSON = "offline_chargers_json";
+  private static final String KEY_CHARGERS_TS = "offline_chargers_ts";
+
   private final SharedPreferences mPrefs;
 
   public static final class Entry
@@ -80,6 +83,24 @@ public final class EvGpsCache
     if (TextUtils.isEmpty(json) || ts <= 0L)
       return null;
     return new Entry(json, ts, routeKey);
+  }
+
+  public void saveOfflineChargers(@NonNull String rawJson)
+  {
+    mPrefs.edit()
+        .putString(KEY_CHARGERS_JSON, rawJson)
+        .putLong(KEY_CHARGERS_TS, System.currentTimeMillis())
+        .apply();
+  }
+
+  @Nullable
+  public Entry loadOfflineChargers()
+  {
+    final String json = mPrefs.getString(KEY_CHARGERS_JSON, null);
+    final long ts = mPrefs.getLong(KEY_CHARGERS_TS, 0L);
+    if (TextUtils.isEmpty(json) || ts <= 0L)
+      return null;
+    return new Entry(json, ts, null);
   }
 
   public void clear()

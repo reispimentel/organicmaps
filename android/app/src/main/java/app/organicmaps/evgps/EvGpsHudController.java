@@ -38,13 +38,11 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   private final TextView mSocView;
   private final TextView mOfflineBadge;
   private final TextView mSubtitleView;
-  private final TextView mAiInsightView;
   private final TextView mAiRefreshBtn;
   private final View mChangeCard;
   private final TextView mChangeTitleView;
   private final TextView mChangeReasonView;
   private final int mBaseMarginTop;
-  private final int mBaseMarginStart;
   private final Runnable mDismissChangeCard = this::dismissChangeCard;
 
   private boolean mSuppressed;
@@ -58,23 +56,13 @@ public final class EvGpsHudController implements EvGpsManager.Listener
     mSocView = hudRoot.findViewById(R.id.ev_gps_hud_soc);
     mOfflineBadge = hudRoot.findViewById(R.id.ev_gps_hud_offline);
     mSubtitleView = hudRoot.findViewById(R.id.ev_gps_hud_subtitle);
-    mAiInsightView = hudRoot.findViewById(R.id.ev_gps_hud_ai_insight);
     mAiRefreshBtn = hudRoot.findViewById(R.id.ev_gps_btn_ai_refresh);
     mChangeCard = hudRoot.findViewById(R.id.ev_gps_change_card);
     mChangeTitleView = hudRoot.findViewById(R.id.ev_gps_change_title);
     mChangeReasonView = hudRoot.findViewById(R.id.ev_gps_change_reason);
 
     final ViewGroup.LayoutParams lp = mRoot.getLayoutParams();
-    if (lp instanceof ViewGroup.MarginLayoutParams mlp)
-    {
-      mBaseMarginTop = mlp.topMargin;
-      mBaseMarginStart = mlp.getMarginStart();
-    }
-    else
-    {
-      mBaseMarginTop = 0;
-      mBaseMarginStart = 0;
-    }
+    mBaseMarginTop = lp instanceof ViewGroup.MarginLayoutParams mlp ? mlp.topMargin : 0;
 
     final View clickTarget = mBadgeView != null ? mBadgeView : mRoot;
     clickTarget.setOnClickListener(v -> {
@@ -171,7 +159,6 @@ public final class EvGpsHudController implements EvGpsManager.Listener
     if (lp instanceof ViewGroup.MarginLayoutParams mlp)
     {
       mlp.topMargin = mBaseMarginTop + Math.max(0, topInset);
-      mlp.setMarginStart(mBaseMarginStart + Math.max(0, leftInset));
       mRoot.setLayoutParams(mlp);
     }
   }
@@ -228,32 +215,6 @@ public final class EvGpsHudController implements EvGpsManager.Listener
       mAiRefreshBtn.setText(aiBusy ? "…" : "✦");
       mAiRefreshBtn.setAlpha(aiBusy ? 0.65f : 1.0f);
     }
-
-    final String aiText = buildAiInsightText(routeEstimate);
-    if (aiText.isEmpty())
-    {
-      mAiInsightView.setVisibility(View.GONE);
-    }
-    else
-    {
-      mAiInsightView.setText(aiText);
-      mAiInsightView.setVisibility(View.VISIBLE);
-    }
-  }
-
-  @NonNull
-  private static String buildAiInsightText(@Nullable EvGpsModels.RouteEstimateResult routeEstimate)
-  {
-    if (routeEstimate == null || routeEstimate.aiInsights == null)
-      return "";
-    final EvGpsModels.AiInsights insights = routeEstimate.aiInsights;
-    if (!insights.roadAlerts.isEmpty())
-      return "⚠ " + insights.roadAlerts.get(0);
-    if (insights.summary != null && !insights.summary.isEmpty())
-      return "✦ " + insights.summary;
-    if (!insights.routeRecommendations.isEmpty())
-      return "✦ " + insights.routeRecommendations.get(0);
-    return "";
   }
 
   private void applyVisibility()
@@ -291,20 +252,6 @@ public final class EvGpsHudController implements EvGpsManager.Listener
           sb.append(" · ");
         sb.append(mActivity.getString(R.string.ev_gps_hud_dest_fmt,
                                       Math.round(routeEstimate.destinationSocPercent)));
-      }
-
-      if (!routeEstimate.recommendedChargingStops.isEmpty())
-      {
-        if (sb.length() > 0)
-          sb.append(" · ");
-        sb.append(mActivity.getString(R.string.ev_gps_hud_rec_stops_fmt,
-                                      routeEstimate.recommendedChargingStops.size()));
-      }
-      else if (!routeEstimate.chargers.isEmpty())
-      {
-        if (sb.length() > 0)
-          sb.append(" · ");
-        sb.append(mActivity.getString(R.string.ev_gps_hud_chargers_fmt, routeEstimate.chargers.size()));
       }
 
       if (sb.length() > 0)

@@ -65,6 +65,13 @@ public final class EvGpsApiClient
     executeRequest("GET", url, apiToken.trim(), null, READ_TIMEOUT_VEHICLE_MS, callback);
   }
 
+  public void downloadOfflineChargers(double radiusKm, boolean refresh, @NonNull ApiCallback callback)
+  {
+    final String url = mPrefs.getBackendUrl() + "/api/chargers/offline?radius_km="
+        + Math.round(radiusKm) + "&refresh=" + (refresh ? "true" : "false");
+    executeRequest("GET", url, mPrefs.getApiToken(), null, 60000, callback);
+  }
+
   private void executeRequest(@NonNull String method, @NonNull String targetUrl, @NonNull String token,
                               @Nullable String jsonBody, int readTimeoutMs, @NonNull ApiCallback callback)
   {

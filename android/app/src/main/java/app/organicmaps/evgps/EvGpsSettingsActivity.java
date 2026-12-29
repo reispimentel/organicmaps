@@ -72,6 +72,7 @@ public class EvGpsSettingsActivity extends AppCompatActivity
     mTestButton = findViewById(R.id.ev_gps_btn_test);
 
     final Button saveButton = findViewById(R.id.ev_gps_btn_save);
+    final Button downloadChargersButton = findViewById(R.id.ev_gps_btn_download_chargers);
     final Button clearCacheButton = findViewById(R.id.ev_gps_btn_clear_cache);
 
     loadPrefsIntoForm();
@@ -87,6 +88,27 @@ public class EvGpsSettingsActivity extends AppCompatActivity
     mTestButton.setOnClickListener(v -> {
       saveFormToPrefs();
       testAndRefresh();
+    });
+
+    downloadChargersButton.setOnClickListener(v -> {
+      saveFormToPrefs();
+      downloadChargersButton.setEnabled(false);
+      mStatusView.setText(R.string.ev_gps_downloading_chargers);
+      mManager.downloadOfflineChargers(new EvGpsManager.DownloadChargersCallback() {
+        @Override
+        public void onSuccess(int count)
+        {
+          downloadChargersButton.setEnabled(true);
+          renderCurrentStatus(getString(R.string.ev_gps_downloaded_chargers_fmt, count));
+        }
+
+        @Override
+        public void onError(@NonNull String message)
+        {
+          downloadChargersButton.setEnabled(true);
+          renderCurrentStatus(getString(R.string.ev_gps_download_chargers_err_fmt, message));
+        }
+      });
     });
 
     clearCacheButton.setOnClickListener(v -> {
