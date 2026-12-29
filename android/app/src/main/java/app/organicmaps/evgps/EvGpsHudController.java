@@ -28,7 +28,7 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   @ColorInt
   private static final int SOC_COLOR_DEFAULT = 0xFFFFFFFF;
 
-  private static final long CHANGE_CARD_AUTO_DISMISS_MS = 12_000L;
+  private static final long CHANGE_CARD_AUTO_DISMISS_MS = 14_000L;
 
   private final Activity mActivity;
   private final EvGpsManager mManager;
@@ -39,6 +39,7 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   private final TextView mOfflineBadge;
   private final TextView mSubtitleView;
   private final TextView mAiInsightView;
+  private final TextView mAiRefreshBtn;
   private final View mChangeCard;
   private final TextView mChangeTitleView;
   private final TextView mChangeReasonView;
@@ -58,6 +59,7 @@ public final class EvGpsHudController implements EvGpsManager.Listener
     mOfflineBadge = hudRoot.findViewById(R.id.ev_gps_hud_offline);
     mSubtitleView = hudRoot.findViewById(R.id.ev_gps_hud_subtitle);
     mAiInsightView = hudRoot.findViewById(R.id.ev_gps_hud_ai_insight);
+    mAiRefreshBtn = hudRoot.findViewById(R.id.ev_gps_btn_ai_refresh);
     mChangeCard = hudRoot.findViewById(R.id.ev_gps_change_card);
     mChangeTitleView = hudRoot.findViewById(R.id.ev_gps_change_title);
     mChangeReasonView = hudRoot.findViewById(R.id.ev_gps_change_reason);
@@ -85,11 +87,26 @@ public final class EvGpsHudController implements EvGpsManager.Listener
     });
     if (mChangeCard != null)
       mChangeCard.setOnClickListener(v -> dismissChangeCard());
+    if (mAiRefreshBtn != null)
+    {
+      mAiRefreshBtn.setOnClickListener(v -> {
+        if (mManager.requestFreshAiResearch())
+        {
+          showChangeCard(
+              R.drawable.ev_gps_change_card_pos_bg,
+              mActivity.getString(R.string.ev_gps_ai_refreshing_title),
+              0xFFC4B5FD,
+              mActivity.getString(R.string.ev_gps_ai_refreshing_body),
+              28_000L);
+        }
+      });
+    }
   }
 
   public void onResume()
   {
     mManager.addListener(this);
+    mManager.setForegroundActive(true);
     mManager.refreshAll(false);
     mManager.reRenderChargersIfNeeded();
   }
@@ -97,6 +114,7 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   public void onPause()
   {
     mHandler.removeCallbacks(mDismissChangeCard);
+    mManager.setForegroundActive(false);
     mManager.removeListener(this);
   }
 
@@ -104,19 +122,28 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   @MainThread
   public void onEstimateChanged(@NonNull EvGpsModels.EstimateChangeEvent event)
   {
+    showChangeCard(
+        event.isNegative ? R.drawable.ev_gps_change_card_neg_bg : R.drawable.ev_gps_change_card_pos_bg,
+        event.title,
+        event.isNegative ? 0xFFFCD34D : 0xFF34D399,
+        event.reason,
+        CHANGE_CARD_AUTO_DISMISS_MS);
+  }
+
+  private void showChangeCard(int bgResId, @NonNull String title, @ColorInt int titleColor,
+                              @NonNull String reason, long autoDismissMs)
+  {
     if (mChangeCard == null || !mManager.getPrefs().isEnabled() || mSuppressed)
       return;
     mHandler.removeCallbacks(mDismissChangeCard);
-    mChangeCard.setBackgroundResource(event.isNegative
-        ? R.drawable.ev_gps_change_card_neg_bg
-        : R.drawable.ev_gps_change_card_pos_bg);
-    mChangeTitleView.setText(event.title);
-    mChangeTitleView.setTextColor(event.isNegative ? 0xFFFCD34D : 0xFF34D399);
-    mChangeReasonView.setText(event.reason);
+    mChangeCard.setBackgroundResource(bgResId);
+    mChangeTitleView.setText(title);
+    mChangeTitleView.setTextColor(titleColor);
+    mChangeReasonView.setText(reason);
     mChangeCard.setAlpha(0f);
     mChangeCard.setVisibility(View.VISIBLE);
     mChangeCard.animate().alpha(1f).setDuration(220L).start();
-    mHandler.postDelayed(mDismissChangeCard, CHANGE_CARD_AUTO_DISMISS_MS);
+    mHandler.postDelayed(mDismissChangeCard, autoDismissMs);
   }
 
   private void dismissChangeCard()
@@ -190,6 +217,16 @@ public final class EvGpsHudController implements EvGpsManager.Listener
     {
       mSubtitleView.setText(subtitle);
       mSubtitleView.setVisibility(View.VISIBLE);
+    }
+
+    if (mAiRefreshBtn != null)
+    {
+      final boolean showAiBtn = routeEstimate != null || mManager.hasActiveRoute();
+      mAiRefreshBtn.setVisibility(showAiBtn ? View.VISIBLE : View.GONE);
+      final boolean aiBusy = mManager.isAiRefreshing();
+      mAiRefreshBtn.setEnabled(!aiBusy);
+      mAiRefreshBtn.setText(aiBusy ? "…" : "✦");
+      mAiRefreshBtn.setAlpha(aiBusy ? 0.65f : 1.0f);
     }
 
     final String aiText = buildAiInsightText(routeEstimate);

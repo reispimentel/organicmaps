@@ -707,4 +707,7 @@
     <string name="ev_gps_hud_tap_to_configure">Toque para configurar</string>
     <string name="ev_gps_hud_updating">Atualizando…</string>
     <string name="ev_gps_change_dismiss_hint">Toque para fechar</string>
+    <string name="ev_gps_ai_refresh_desc">Nova pesquisa da IA sobre o trajeto</string>
+    <string name="ev_gps_ai_refreshing_title">✦ Pesquisando trajeto com IA…</string>
+    <string name="ev_gps_ai_refreshing_body">Verificando condições atualizadas de estradas, tempo e eletropostos.</string>
 </resources>

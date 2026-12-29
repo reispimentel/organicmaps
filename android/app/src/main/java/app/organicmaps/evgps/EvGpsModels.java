@@ -297,6 +297,17 @@ public final class EvGpsModels
                                      chargers, recommendedChargingStops, aiInsights, rawJson, fromCache,
                                      cacheTimestampMs, offlineWarning);
     }
+
+    @NonNull
+    public RouteEstimateResult withAiInsights(@Nullable AiInsights newInsights)
+    {
+      return new RouteEstimateResult(currentSocPercent, destinationSocPercent, destinationName,
+                                     destinationWeatherSummary, destinationWeatherFactor, destinationWindFactor,
+                                     destinationTempFactor, destinationPrecipFactor, destinationElevationDeltaM,
+                                     weatherImpactSocPercent, totalDistanceKm, estimatedConsumptionKwh, stops,
+                                     chargers, recommendedChargingStops, newInsights, rawJson, fromCache,
+                                     cacheTimestampMs, offlineWarning);
+    }
   }
 
   public static final class AiInsights

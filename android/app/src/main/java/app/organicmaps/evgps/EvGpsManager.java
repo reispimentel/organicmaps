@@ -48,6 +48,7 @@ public final class EvGpsManager
   private static final long ROUTE_THROTTLE_MS = 15_000L;
   private static final long ROUTE_DEBOUNCE_MS = 600L;
   private static final long CHANGE_CARD_COOLDOWN_MS = 45_000L;
+  private static final long NAVIGATION_WEATHER_POLL_MS = 5 * 60_000L;
 
   @ColorInt
   private static final int CHARGER_COLOR_FAST = 0xFF0E9F6E; // >= 50 kW
@@ -84,6 +85,8 @@ public final class EvGpsManager
   private String mLastError;
   private boolean mVehicleLoading;
   private boolean mRouteLoading;
+  private boolean mAiRefreshing;
+  private boolean mForegroundActive;
 
   private long mLastVehicleFetchMs;
   private long mLastRouteFetchMs;
@@ -100,6 +103,19 @@ public final class EvGpsManager
   private long mLastChangeCardMs;
 
   private final Runnable mDebouncedRouteEstimate = () -> estimateActiveRoute(false);
+  private final Runnable mNavigationWeatherTick = new Runnable() {
+    @Override
+    public void run()
+    {
+      if (!mForegroundActive || !mPrefs.isEnabled())
+        return;
+      if (Map.isEngineCreated() && RoutingController.get().isNavigating())
+      {
+        estimateActiveRouteInternal(true, false, true, false);
+        mMainHandler.postDelayed(this, NAVIGATION_WEATHER_POLL_MS);
+      }
+    }
+  };
 
   public static EvGpsManager getInstance(@NonNull Context context)
   {
@@ -170,6 +186,41 @@ public final class EvGpsManager
     return mVehicleLoading || mRouteLoading;
   }
 
+  public boolean isAiRefreshing()
+  {
+    return mAiRefreshing;
+  }
+
+  public boolean hasActiveRoute()
+  {
+    if (!Map.isEngineCreated())
+      return false;
+    final RoutingController routing = RoutingController.get();
+    return routing.isPlanning() || routing.isBuilt() || routing.isNavigating();
+  }
+
+  public void setForegroundActive(boolean active)
+  {
+    mForegroundActive = active;
+    syncNavigationWeatherMonitor();
+  }
+
+  private void syncNavigationWeatherMonitor()
+  {
+    mMainHandler.removeCallbacks(mNavigationWeatherTick);
+    if (mForegroundActive && mPrefs.isEnabled() && Map.isEngineCreated()
+        && RoutingController.get().isNavigating())
+      mMainHandler.postDelayed(mNavigationWeatherTick, NAVIGATION_WEATHER_POLL_MS);
+  }
+
+  public boolean requestFreshAiResearch()
+  {
+    if (!mPrefs.isEnabled() || !hasActiveRoute() || mAiRefreshing)
+      return false;
+    estimateActiveRouteInternal(true, true, true, true);
+    return true;
+  }
+
   public void addListener(@NonNull Listener listener)
   {
     mListeners.addIfAbsent(listener);
@@ -191,8 +242,10 @@ public final class EvGpsManager
     mLastRenderedChargersSignature = null;
     if (!mPrefs.isEnabled())
     {
+      mMainHandler.removeCallbacks(mNavigationWeatherTick);
       mVehicleLoading = false;
       mRouteLoading = false;
+      mAiRefreshing = false;
       mLastError = null;
       clearChargersFromMap();
       notifyAllListeners();
@@ -201,6 +254,7 @@ public final class EvGpsManager
     if (!mPrefs.isShowChargersOnMap())
       clearChargersFromMap();
     refreshAll(true);
+    syncNavigationWeatherMonitor();
   }
 
   public void clearCache()
@@ -229,6 +283,7 @@ public final class EvGpsManager
   {
     if (!mPrefs.isEnabled())
       return;
+    syncNavigationWeatherMonitor();
     mMainHandler.removeCallbacks(mDebouncedRouteEstimate);
     mMainHandler.postDelayed(mDebouncedRouteEstimate, ROUTE_DEBOUNCE_MS);
   }
@@ -280,6 +335,12 @@ public final class EvGpsManager
 
   public void estimateActiveRoute(boolean force)
   {
+    estimateActiveRouteInternal(force, true, false, false);
+  }
+
+  private void estimateActiveRouteInternal(boolean force, boolean includeAi,
+                                           boolean forceRefreshWeather, boolean forceRefreshAi)
+  {
     if (!mPrefs.isEnabled())
       return;
 
@@ -289,6 +350,7 @@ public final class EvGpsManager
     final RouteSnapshot snapshot = readActiveRoute();
     if (snapshot == null)
     {
+      mMainHandler.removeCallbacks(mNavigationWeatherTick);
       if (mRouteEstimate != null || mLastRouteKey != null)
       {
         mRouteEstimate = null;
@@ -310,7 +372,7 @@ public final class EvGpsManager
     final String requestBody;
     try
     {
-      requestBody = buildEstimateRequestJson(snapshot);
+      requestBody = buildEstimateRequestJson(snapshot, includeAi, forceRefreshWeather, forceRefreshAi);
     }
     catch (JSONException e)
     {
@@ -319,6 +381,8 @@ public final class EvGpsManager
     }
 
     mRouteLoading = true;
+    if (forceRefreshAi)
+      mAiRefreshing = true;
     mLastRouteKey = snapshot.routeKey;
     mLastRouteFetchMs = now;
     notifyAllListeners();
@@ -328,12 +392,21 @@ public final class EvGpsManager
       public void onSuccess(@NonNull String responseBody)
       {
         mRouteLoading = false;
+        final boolean wasAiRefresh = forceRefreshAi;
+        if (forceRefreshAi)
+          mAiRefreshing = false;
         try
         {
-          final EvGpsModels.RouteEstimateResult parsed =
+          EvGpsModels.RouteEstimateResult parsed =
               EvGpsModels.parseRouteEstimate(responseBody, false, System.currentTimeMillis(), null);
+          if (!includeAi && parsed.aiInsights == null
+              && mRouteEstimate != null && snapshot.baseRouteKey.equals(mPreviousNavBaseRouteKey))
+            parsed = parsed.withAiInsights(mRouteEstimate.aiInsights);
           mCache.saveRouteEstimate(responseBody, snapshot.routeKey);
-          evaluateNavigationEstimateChange(snapshot, parsed);
+          if (wasAiRefresh)
+            emitAiRefreshCard(parsed);
+          else
+            evaluateNavigationEstimateChange(snapshot, parsed);
           mRouteEstimate = parsed;
           mLastError = null;
           if (mPrefs.isShowChargersOnMap())
@@ -354,10 +427,61 @@ public final class EvGpsManager
       public void onError(int httpCode, @NonNull String message)
       {
         mRouteLoading = false;
+        if (forceRefreshAi)
+        {
+          mAiRefreshing = false;
+          emitEstimateCard(new EvGpsModels.EstimateChangeEvent(
+              0.0,
+              mRouteEstimate != null && mRouteEstimate.destinationSocPercent != null
+                  ? mRouteEstimate.destinationSocPercent
+                  : 0.0,
+              "⚠ Nova pesquisa da IA falhou",
+              message,
+              System.currentTimeMillis(),
+              true));
+        }
         Logger.w(TAG, "Erro ao consultar /api/route/estimate (" + httpCode + "): " + message);
         applyRouteCacheFallback(message);
         notifyAllListeners();
       }
+    });
+  }
+
+  private void emitAiRefreshCard(@NonNull EvGpsModels.RouteEstimateResult result)
+  {
+    final double destSoc = result.destinationSocPercent != null ? result.destinationSocPercent : 0.0;
+    final EvGpsModels.AiInsights ai = result.aiInsights;
+    final String body;
+    final boolean isNegative;
+    if (ai != null && !ai.roadAlerts.isEmpty())
+    {
+      body = ai.roadAlerts.get(0);
+      isNegative = true;
+    }
+    else if (ai != null && ai.summary != null && !ai.summary.isEmpty())
+    {
+      body = ai.summary;
+      isNegative = false;
+    }
+    else if (ai != null && !ai.routeRecommendations.isEmpty())
+    {
+      body = ai.routeRecommendations.get(0);
+      isNegative = false;
+    }
+    else
+    {
+      body = String.format(Locale.US, "Previsão atualizada. Chegada estimada com %.0f%% de bateria.", destSoc);
+      isNegative = false;
+    }
+    emitEstimateCard(new EvGpsModels.EstimateChangeEvent(
+        0.0, destSoc, "✦ Análise da IA atualizada", body, System.currentTimeMillis(), isNegative));
+  }
+
+  private void emitEstimateCard(@NonNull EvGpsModels.EstimateChangeEvent event)
+  {
+    mMainHandler.post(() -> {
+      for (Listener listener : mListeners)
+        listener.onEstimateChanged(event);
     });
   }
 
@@ -533,7 +657,8 @@ public final class EvGpsManager
   }
 
   @NonNull
-  private String buildEstimateRequestJson(@NonNull RouteSnapshot snapshot) throws JSONException
+  private String buildEstimateRequestJson(@NonNull RouteSnapshot snapshot, boolean includeAi,
+                                          boolean forceRefreshWeather, boolean forceRefreshAi) throws JSONException
   {
     final JSONObject root = new JSONObject();
     root.put("origin", toPointJson(snapshot.origin, null));
@@ -546,7 +671,9 @@ public final class EvGpsManager
     root.put("destination", toPointJson(snapshot.destination, null));
     final boolean needChargers = mPrefs.isShowChargersOnMap() || mPrefs.isAutoAddChargersToRoute();
     root.put("include_chargers", needChargers);
-    root.put("include_ai_insights", true);
+    root.put("include_ai_insights", includeAi);
+    root.put("force_refresh_weather", forceRefreshWeather);
+    root.put("force_refresh_ai", forceRefreshAi);
     root.put("charger_corridor_km", mPrefs.getChargerCorridorKm());
     if (mVehicleState != null && mVehicleState.socPercent != null)
       root.put("current_soc_percent", mVehicleState.socPercent);
@@ -596,7 +723,7 @@ public final class EvGpsManager
       return;
 
     final boolean weatherShifted = hasSignificantWeatherShift(prev, current);
-    if (absDelta < 1.5 && !(weatherShifted && absDelta >= 1.0))
+    if (absDelta < 1.5 && !(weatherShifted && absDelta >= 0.5))
       return;
 
     final String destLabel = current.destinationName != null && !current.destinationName.isEmpty()

@@ -1015,4 +1015,7 @@
     <string name="ev_gps_hud_tap_to_configure">Tap to configure</string>
     <string name="ev_gps_hud_updating">Updating…</string>
     <string name="ev_gps_change_dismiss_hint">Tap to dismiss</string>
+    <string name="ev_gps_ai_refresh_desc">Re-run AI route research</string>
+    <string name="ev_gps_ai_refreshing_title">✦ Researching route with AI…</string>
+    <string name="ev_gps_ai_refreshing_body">Checking updated road conditions, weather and charging stations.</string>
 </resources>
