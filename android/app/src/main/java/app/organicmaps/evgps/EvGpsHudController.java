@@ -133,7 +133,7 @@ public final class EvGpsHudController implements EvGpsManager.Listener
         || (lastError != null && !lastError.isEmpty() && !isLoading);
     mOfflineBadge.setVisibility(isCacheOrOffline ? View.VISIBLE : View.GONE);
 
-    final String subtitle = buildSubtitle(routeEstimate, isLoading, lastError);
+    final String subtitle = buildSubtitle(vehicleState, routeEstimate, isLoading, lastError);
     if (subtitle.isEmpty())
     {
       mSubtitleView.setVisibility(View.GONE);
@@ -178,7 +178,8 @@ public final class EvGpsHudController implements EvGpsManager.Listener
   }
 
   @NonNull
-  private String buildSubtitle(@Nullable EvGpsModels.RouteEstimateResult routeEstimate,
+  private String buildSubtitle(@Nullable EvGpsModels.VehicleState vehicleState,
+                               @Nullable EvGpsModels.RouteEstimateResult routeEstimate,
                                boolean isLoading,
                                @Nullable String lastError)
   {
@@ -207,7 +208,14 @@ public final class EvGpsHudController implements EvGpsManager.Listener
                                       Math.round(routeEstimate.destinationSocPercent)));
       }
 
-      if (!routeEstimate.chargers.isEmpty())
+      if (!routeEstimate.recommendedChargingStops.isEmpty())
+      {
+        if (sb.length() > 0)
+          sb.append(" · ");
+        sb.append(mActivity.getString(R.string.ev_gps_hud_rec_stops_fmt,
+                                      routeEstimate.recommendedChargingStops.size()));
+      }
+      else if (!routeEstimate.chargers.isEmpty())
       {
         if (sb.length() > 0)
           sb.append(" · ");
@@ -217,6 +225,9 @@ public final class EvGpsHudController implements EvGpsManager.Listener
       if (sb.length() > 0)
         return sb.toString();
     }
+
+    if (vehicleState != null && vehicleState.rangeKm != null && vehicleState.rangeKm > 0)
+      return String.format(Locale.US, "%.0f km", vehicleState.rangeKm);
 
     if (!mManager.getPrefs().hasApiToken())
       return mActivity.getString(R.string.ev_gps_hud_tap_to_configure);

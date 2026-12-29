@@ -32,6 +32,8 @@ public class EvGpsSettingsActivity extends AppCompatActivity
   private EvGpsPrefs mPrefs;
 
   private SwitchCompat mEnabledSwitch;
+  private SwitchCompat mShowChargersSwitch;
+  private SwitchCompat mAutoAddChargersSwitch;
   private EditText mUrlInput;
   private EditText mTokenInput;
   private EditText mCorridorInput;
@@ -61,6 +63,8 @@ public class EvGpsSettingsActivity extends AppCompatActivity
     });
 
     mEnabledSwitch = findViewById(R.id.ev_gps_switch_enabled);
+    mShowChargersSwitch = findViewById(R.id.ev_gps_switch_show_chargers);
+    mAutoAddChargersSwitch = findViewById(R.id.ev_gps_switch_auto_add_chargers);
     mUrlInput = findViewById(R.id.ev_gps_input_url);
     mTokenInput = findViewById(R.id.ev_gps_input_token);
     mCorridorInput = findViewById(R.id.ev_gps_input_corridor);
@@ -95,6 +99,8 @@ public class EvGpsSettingsActivity extends AppCompatActivity
   private void loadPrefsIntoForm()
   {
     mEnabledSwitch.setChecked(mPrefs.isEnabled());
+    mShowChargersSwitch.setChecked(mPrefs.isShowChargersOnMap());
+    mAutoAddChargersSwitch.setChecked(mPrefs.isAutoAddChargersToRoute());
     mUrlInput.setText(mPrefs.getBackendUrl());
     mTokenInput.setText(mPrefs.getApiToken());
     mCorridorInput.setText(String.format(Locale.US, "%.1f", mPrefs.getChargerCorridorKm()));
@@ -121,6 +127,8 @@ public class EvGpsSettingsActivity extends AppCompatActivity
     }
 
     mPrefs.setEnabled(enabled);
+    mPrefs.setShowChargersOnMap(mShowChargersSwitch.isChecked());
+    mPrefs.setAutoAddChargersToRoute(mAutoAddChargersSwitch.isChecked());
     mPrefs.setBackendUrl(url);
     mPrefs.setApiToken(token);
     mPrefs.setChargerCorridorKm(corridorKm);

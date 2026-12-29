@@ -19,6 +19,8 @@ public final class EvGpsPrefs
   public static final float MAX_CHARGER_CORRIDOR_KM = 50.0f;
 
   private static final String KEY_ENABLED = "enabled";
+  private static final String KEY_SHOW_CHARGERS_ON_MAP = "show_chargers_on_map";
+  private static final String KEY_AUTO_ADD_CHARGERS_TO_ROUTE = "auto_add_chargers_to_route";
   private static final String KEY_BACKEND_URL = "backend_url";
   private static final String KEY_API_TOKEN = "api_token";
   private static final String KEY_CHARGER_CORRIDOR_KM = "charger_corridor_km";
@@ -38,6 +40,26 @@ public final class EvGpsPrefs
   public void setEnabled(boolean enabled)
   {
     mPrefs.edit().putBoolean(KEY_ENABLED, enabled).apply();
+  }
+
+  public boolean isShowChargersOnMap()
+  {
+    return mPrefs.getBoolean(KEY_SHOW_CHARGERS_ON_MAP, true);
+  }
+
+  public void setShowChargersOnMap(boolean show)
+  {
+    mPrefs.edit().putBoolean(KEY_SHOW_CHARGERS_ON_MAP, show).apply();
+  }
+
+  public boolean isAutoAddChargersToRoute()
+  {
+    return mPrefs.getBoolean(KEY_AUTO_ADD_CHARGERS_TO_ROUTE, true);
+  }
+
+  public void setAutoAddChargersToRoute(boolean autoAdd)
+  {
+    mPrefs.edit().putBoolean(KEY_AUTO_ADD_CHARGERS_TO_ROUTE, autoAdd).apply();
   }
 
   @NonNull

@@ -136,6 +136,49 @@ public final class EvGpsModels
     }
   }
 
+  public static final class RecommendedChargingStop
+  {
+    @NonNull
+    public final String chargerId;
+    @NonNull
+    public final String name;
+    public final double lat;
+    public final double lon;
+    @Nullable
+    public final Double powerKw;
+    @Nullable
+    public final String connectors;
+    @Nullable
+    public final Double distanceFromStartKm;
+    @Nullable
+    public final Double distanceFromRouteKm;
+    @Nullable
+    public final Double arrivalSocPercent;
+    @Nullable
+    public final Double targetSocPercent;
+    @Nullable
+    public final Integer estimatedChargeMinutes;
+
+    public RecommendedChargingStop(@NonNull String chargerId, @NonNull String name, double lat, double lon,
+                                   @Nullable Double powerKw, @Nullable String connectors,
+                                   @Nullable Double distanceFromStartKm, @Nullable Double distanceFromRouteKm,
+                                   @Nullable Double arrivalSocPercent, @Nullable Double targetSocPercent,
+                                   @Nullable Integer estimatedChargeMinutes)
+    {
+      this.chargerId = chargerId;
+      this.name = name;
+      this.lat = lat;
+      this.lon = lon;
+      this.powerKw = powerKw;
+      this.connectors = connectors;
+      this.distanceFromStartKm = distanceFromStartKm;
+      this.distanceFromRouteKm = distanceFromRouteKm;
+      this.arrivalSocPercent = arrivalSocPercent;
+      this.targetSocPercent = targetSocPercent;
+      this.estimatedChargeMinutes = estimatedChargeMinutes;
+    }
+  }
+
   public static final class RouteEstimateResult
   {
     @Nullable
@@ -150,6 +193,8 @@ public final class EvGpsModels
     public final List<StopEstimate> stops;
     @NonNull
     public final List<ChargerInfo> chargers;
+    @NonNull
+    public final List<RecommendedChargingStop> recommendedChargingStops;
     @Nullable
     public final AiInsights aiInsights;
     @NonNull
@@ -162,6 +207,7 @@ public final class EvGpsModels
     public RouteEstimateResult(@Nullable Double currentSocPercent, @Nullable Double destinationSocPercent,
                                @Nullable Double totalDistanceKm, @Nullable Double estimatedConsumptionKwh,
                                @NonNull List<StopEstimate> stops, @NonNull List<ChargerInfo> chargers,
+                               @NonNull List<RecommendedChargingStop> recommendedChargingStops,
                                @Nullable AiInsights aiInsights, @NonNull String rawJson, boolean fromCache,
                                long cacheTimestampMs, @Nullable String offlineWarning)
     {
@@ -171,6 +217,7 @@ public final class EvGpsModels
       this.estimatedConsumptionKwh = estimatedConsumptionKwh;
       this.stops = Collections.unmodifiableList(new ArrayList<>(stops));
       this.chargers = Collections.unmodifiableList(new ArrayList<>(chargers));
+      this.recommendedChargingStops = Collections.unmodifiableList(new ArrayList<>(recommendedChargingStops));
       this.aiInsights = aiInsights;
       this.rawJson = rawJson;
       this.fromCache = fromCache;
@@ -183,8 +230,8 @@ public final class EvGpsModels
                                               @Nullable String offlineWarning)
     {
       return new RouteEstimateResult(currentSocPercent, destinationSocPercent, totalDistanceKm,
-                                     estimatedConsumptionKwh, stops, chargers, aiInsights, rawJson, fromCache,
-                                     cacheTimestampMs, offlineWarning);
+                                     estimatedConsumptionKwh, stops, chargers, recommendedChargingStops, aiInsights,
+                                     rawJson, fromCache, cacheTimestampMs, offlineWarning);
     }
   }
 
@@ -220,8 +267,8 @@ public final class EvGpsModels
     final JSONObject root = new JSONObject(rawJson);
     final JSONObject obj = optNestedObject(root, "vehicle", "data", "state");
 
-    final Double soc = optDouble(obj, "soc_percent", "soc", "battery_percent", "battery_level", "socPercent",
-                                 "batteryPercent");
+    final Double soc = optDouble(obj, "current_soc_percent", "soc_percent", "soc", "battery_percent",
+                                 "battery_level", "socPercent", "batteryPercent");
     final Double rangeKm = optDouble(obj, "range_km", "estimated_range_km", "ev_range_km", "rangeKm");
     final boolean isCharging = optBoolean(obj, "is_charging", "charging", "isCharging");
     final Double batteryKwh = optDouble(obj, "battery_kwh", "battery_capacity_kwh", "usable_kwh", "batteryKwh");
@@ -247,7 +294,8 @@ public final class EvGpsModels
                                       "destination_soc", "arrival_soc", "end_soc_percent", "destinationSocPercent");
     final JSONObject destObj = root.optJSONObject("destination");
     if (destinationSoc == null && destObj != null)
-      destinationSoc = optDouble(destObj, "arrival_soc_percent", "soc_percent", "arrival_soc", "soc", "final_soc");
+      destinationSoc = optDouble(destObj, "estimated_soc_percent", "arrival_soc_percent", "soc_percent", "arrival_soc",
+                                 "soc", "final_soc");
 
     final Double totalDistanceKm = optDouble(summary, "total_distance_km", "distance_km", "totalDistanceKm");
     final Double consumptionKwh = optDouble(summary, "estimated_consumption_kwh", "consumption_kwh", "energy_kwh",
@@ -304,10 +352,37 @@ public final class EvGpsModels
       }
     }
 
+    final List<RecommendedChargingStop> recommendedStops = new ArrayList<>();
+    final JSONArray recArray = optArray(root, "recommended_charging_stops");
+    if (recArray != null)
+    {
+      for (int i = 0; i < recArray.length(); i++)
+      {
+        final JSONObject r = recArray.optJSONObject(i);
+        if (r == null)
+          continue;
+        final Double lat = optDouble(r, "latitude", "lat");
+        final Double lon = optDouble(r, "longitude", "lon", "lng");
+        if (lat == null || lon == null || (lat == 0.0 && lon == 0.0))
+          continue;
+        final String id = optStringOrDefault(r, "rec-" + i, "charger_id", "id");
+        final String name = optStringOrDefault(r, "Recarga " + (i + 1), "name", "title");
+        final Double powerKw = optDouble(r, "power_kw", "max_power_kw");
+        final String connectors = extractConnectors(r);
+        final Double distStart = optDouble(r, "distance_from_start_km");
+        final Double distRoute = optDouble(r, "distance_from_route_km");
+        final Double arrSoc = optDouble(r, "arrival_soc_percent");
+        final Double targetSoc = optDouble(r, "target_soc_percent");
+        final Integer chargeMin = optInt(r, "estimated_charge_minutes");
+        recommendedStops.add(new RecommendedChargingStop(id, name, lat, lon, powerKw, connectors, distStart,
+                                                         distRoute, arrSoc, targetSoc, chargeMin));
+      }
+    }
+
     final AiInsights aiInsights = parseAiInsights(root.optJSONObject("ai_insights"));
 
     return new RouteEstimateResult(currentSoc, destinationSoc, totalDistanceKm, consumptionKwh, stops, chargers,
-                                   aiInsights, rawJson, fromCache, cacheTimestampMs, offlineWarning);
+                                   recommendedStops, aiInsights, rawJson, fromCache, cacheTimestampMs, offlineWarning);
   }
 
   @Nullable

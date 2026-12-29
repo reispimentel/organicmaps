@@ -15,6 +15,7 @@ import app.organicmaps.sdk.bookmarks.data.BookmarkCategory;
 import app.organicmaps.sdk.bookmarks.data.BookmarkInfo;
 import app.organicmaps.sdk.bookmarks.data.BookmarkManager;
 import app.organicmaps.sdk.bookmarks.data.Icon;
+import app.organicmaps.sdk.bookmarks.data.MapObject;
 import app.organicmaps.sdk.routing.RouteMarkData;
 import app.organicmaps.sdk.routing.RouteMarkType;
 import app.organicmaps.sdk.routing.RoutingController;
@@ -83,6 +84,8 @@ public final class EvGpsManager
   private long mLastRouteFetchMs;
   @Nullable
   private String mLastRouteKey;
+  @Nullable
+  private String mAutoInsertedBaseRouteKey;
   @Nullable
   private String mLastRenderedChargersSignature;
 
@@ -174,14 +177,19 @@ public final class EvGpsManager
     mLastVehicleFetchMs = 0L;
     mLastRouteFetchMs = 0L;
     mLastRouteKey = null;
+    mAutoInsertedBaseRouteKey = null;
+    mLastRenderedChargersSignature = null;
     if (!mPrefs.isEnabled())
     {
       mVehicleLoading = false;
       mRouteLoading = false;
       mLastError = null;
+      clearChargersFromMap();
       notifyAllListeners();
       return;
     }
+    if (!mPrefs.isShowChargersOnMap())
+      clearChargersFromMap();
     refreshAll(true);
   }
 
@@ -189,6 +197,7 @@ public final class EvGpsManager
   {
     mCache.clear();
     mLastRouteKey = null;
+    mAutoInsertedBaseRouteKey = null;
     mLastRouteFetchMs = 0L;
     mLastVehicleFetchMs = 0L;
     mLastRenderedChargersSignature = null;
@@ -274,6 +283,7 @@ public final class EvGpsManager
       {
         mRouteEstimate = null;
         mLastRouteKey = null;
+        mAutoInsertedBaseRouteKey = null;
         notifyAllListeners();
       }
       return;
@@ -313,7 +323,11 @@ public final class EvGpsManager
           mCache.saveRouteEstimate(responseBody, snapshot.routeKey);
           mRouteEstimate = parsed;
           mLastError = null;
-          renderChargersOnMap(parsed.chargers);
+          if (mPrefs.isShowChargersOnMap())
+            renderChargersOnMap(parsed.chargers);
+          else
+            clearChargersFromMap();
+          maybeAutoInsertRecommendedChargers(snapshot, parsed);
         }
         catch (JSONException e)
         {
@@ -336,9 +350,19 @@ public final class EvGpsManager
 
   public void reRenderChargersIfNeeded()
   {
+    if (!mPrefs.isEnabled() || !mPrefs.isShowChargersOnMap())
+    {
+      clearChargersFromMap();
+      return;
+    }
     final EvGpsModels.RouteEstimateResult estimate = mRouteEstimate;
     if (estimate != null && !estimate.chargers.isEmpty())
       renderChargersOnMap(estimate.chargers);
+  }
+
+  private void clearChargersFromMap()
+  {
+    renderChargersOnMap(new ArrayList<>());
   }
 
   private void hydrateFromCache()
@@ -483,8 +507,16 @@ public final class EvGpsManager
     appendCoordKey(keyBuilder, destination.mLat, destination.mLon);
     keyBuilder.append('|').append(Math.round(distanceKm));
     keyBuilder.append('|').append(String.format(Locale.US, "%.1f", mPrefs.getChargerCorridorKm()));
+    keyBuilder.append('|').append(mPrefs.isShowChargersOnMap() ? 1 : 0);
+    keyBuilder.append('|').append(mPrefs.isAutoAddChargersToRoute() ? 1 : 0);
 
-    return new RouteSnapshot(origin, intermediates, destination, distanceKm, keyBuilder.toString());
+    final StringBuilder baseKeyBuilder = new StringBuilder();
+    appendCoordKey(baseKeyBuilder, origin.mLat, origin.mLon);
+    baseKeyBuilder.append('|');
+    appendCoordKey(baseKeyBuilder, destination.mLat, destination.mLon);
+
+    return new RouteSnapshot(origin, intermediates, destination, distanceKm, keyBuilder.toString(),
+                             baseKeyBuilder.toString());
   }
 
   @NonNull
@@ -493,30 +525,80 @@ public final class EvGpsManager
     final JSONObject root = new JSONObject();
     root.put("origin", toPointJson(snapshot.origin, null));
 
-    final JSONArray interArray = new JSONArray();
+    final JSONArray stopsArray = new JSONArray();
     for (int i = 0; i < snapshot.intermediates.size(); i++)
-      interArray.put(toPointJson(snapshot.intermediates.get(i), i));
-    root.put("intermediates", interArray);
+      stopsArray.put(toPointJson(snapshot.intermediates.get(i), i + 1));
+    root.put("stops", stopsArray);
 
     root.put("destination", toPointJson(snapshot.destination, null));
-    root.put("distance_km", Math.round(snapshot.distanceKm * 100.0) / 100.0);
+    final boolean needChargers = mPrefs.isShowChargersOnMap() || mPrefs.isAutoAddChargersToRoute();
+    root.put("include_chargers", needChargers);
+    root.put("include_ai_insights", true);
     root.put("charger_corridor_km", mPrefs.getChargerCorridorKm());
     if (mVehicleState != null && mVehicleState.socPercent != null)
-      root.put("vehicle_soc_percent", mVehicleState.socPercent);
+      root.put("current_soc_percent", mVehicleState.socPercent);
     return root.toString();
   }
 
   @NonNull
-  private static JSONObject toPointJson(@NonNull RouteMarkData mark, @Nullable Integer index) throws JSONException
+  private static JSONObject toPointJson(@NonNull RouteMarkData mark, @Nullable Integer order) throws JSONException
   {
     final JSONObject obj = new JSONObject();
-    obj.put("lat", mark.mLat);
-    obj.put("lon", mark.mLon);
+    obj.put("latitude", mark.mLat);
+    obj.put("longitude", mark.mLon);
     if (!TextUtils.isEmpty(mark.mTitle))
       obj.put("name", mark.mTitle);
-    if (index != null)
-      obj.put("index", index);
+    if (order != null)
+      obj.put("order", order);
     return obj;
+  }
+
+  private void maybeAutoInsertRecommendedChargers(@NonNull RouteSnapshot snapshot,
+                                                  @NonNull EvGpsModels.RouteEstimateResult estimate)
+  {
+    if (!mPrefs.isAutoAddChargersToRoute())
+      return;
+    if (estimate.recommendedChargingStops.isEmpty())
+      return;
+    if (snapshot.baseRouteKey.equals(mAutoInsertedBaseRouteKey))
+      return;
+
+    mAutoInsertedBaseRouteKey = snapshot.baseRouteKey;
+    mMainHandler.post(() -> {
+      try
+      {
+        final RoutingController routing = RoutingController.get();
+        if (!routing.isPlanning() && !routing.isBuilt())
+          return;
+        for (EvGpsModels.RecommendedChargingStop stop : estimate.recommendedChargingStops)
+        {
+          boolean alreadyPresent = false;
+          for (RouteMarkData existing : snapshot.intermediates)
+          {
+            if (haversineKm(existing.mLat, existing.mLon, stop.lat, stop.lon) < 1.0)
+            {
+              alreadyPresent = true;
+              break;
+            }
+          }
+          if (alreadyPresent)
+            continue;
+          final String title = stop.powerKw != null && stop.powerKw > 0
+              ? String.format(Locale.US, "⚡ %s (%.0f kW)", stop.name, stop.powerKw)
+              : "⚡ " + stop.name;
+          final String subtitle = stop.estimatedChargeMinutes != null && stop.estimatedChargeMinutes > 0
+              ? String.format(Locale.US, "Recarga EV ~%d min", stop.estimatedChargeMinutes)
+              : "Parada de recarga EV";
+          final MapObject point = MapObject.createMapObject(MapObject.POI, title, subtitle, stop.lat, stop.lon);
+          routing.addStop(point);
+          Logger.i(TAG, "Parada de recarga adicionada automaticamente à rota: " + title);
+        }
+      }
+      catch (Throwable t)
+      {
+        Logger.w(TAG, "Falha ao adicionar paradas de recarga automaticamente na rota", t);
+      }
+    });
   }
 
   private void renderChargersOnMap(@NonNull List<EvGpsModels.ChargerInfo> chargers)
@@ -706,15 +788,19 @@ public final class EvGpsManager
     final double distanceKm;
     @NonNull
     final String routeKey;
+    @NonNull
+    final String baseRouteKey;
 
     RouteSnapshot(@NonNull RouteMarkData origin, @NonNull List<RouteMarkData> intermediates,
-                  @NonNull RouteMarkData destination, double distanceKm, @NonNull String routeKey)
+                  @NonNull RouteMarkData destination, double distanceKm, @NonNull String routeKey,
+                  @NonNull String baseRouteKey)
     {
       this.origin = origin;
       this.intermediates = intermediates;
       this.destination = destination;
       this.distanceKm = distanceKm;
       this.routeKey = routeKey;
+      this.baseRouteKey = baseRouteKey;
     }
   }
 }

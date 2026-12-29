@@ -44,6 +44,22 @@
         android:textSize="12sp"
         android:alpha="0.75" />
 
+      <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/ev_gps_switch_show_chargers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/ev_gps_show_chargers_label"
+        android:textSize="15sp" />
+
+      <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/ev_gps_switch_auto_add_chargers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/ev_gps_auto_add_chargers_label"
+        android:textSize="15sp" />
+
       <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

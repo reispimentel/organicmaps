@@ -20,7 +20,8 @@ import java.util.concurrent.Executors;
 public final class EvGpsApiClient
 {
   public static final int CONNECT_TIMEOUT_MS = 5000;
-  public static final int READ_TIMEOUT_MS = 12000;
+  public static final int READ_TIMEOUT_VEHICLE_MS = 8000;
+  public static final int READ_TIMEOUT_ROUTE_MS = 25000;
   private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
   public interface ApiCallback
@@ -48,24 +49,24 @@ public final class EvGpsApiClient
   {
     final String url = mPrefs.getBackendUrl() + "/api/vehicle";
     final String token = mPrefs.getApiToken();
-    executeRequest("GET", url, token, null, callback);
+    executeRequest("GET", url, token, null, READ_TIMEOUT_VEHICLE_MS, callback);
   }
 
   public void estimateRoute(@NonNull String jsonBody, @NonNull ApiCallback callback)
   {
     final String url = mPrefs.getBackendUrl() + "/api/route/estimate";
     final String token = mPrefs.getApiToken();
-    executeRequest("POST", url, token, jsonBody, callback);
+    executeRequest("POST", url, token, jsonBody, READ_TIMEOUT_ROUTE_MS, callback);
   }
 
   public void testConnection(@NonNull String backendUrl, @NonNull String apiToken, @NonNull ApiCallback callback)
   {
     final String url = EvGpsPrefs.normalizeUrl(backendUrl) + "/api/vehicle";
-    executeRequest("GET", url, apiToken.trim(), null, callback);
+    executeRequest("GET", url, apiToken.trim(), null, READ_TIMEOUT_VEHICLE_MS, callback);
   }
 
   private void executeRequest(@NonNull String method, @NonNull String targetUrl, @NonNull String token,
-                              @Nullable String jsonBody, @NonNull ApiCallback callback)
+                              @Nullable String jsonBody, int readTimeoutMs, @NonNull ApiCallback callback)
   {
     mExecutor.execute(() -> {
       HttpURLConnection connection = null;
@@ -75,7 +76,7 @@ public final class EvGpsApiClient
         connection = (HttpURLConnection) url.openConnection();
         connection.setRequestMethod(method);
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(READ_TIMEOUT_MS);
+        connection.setReadTimeout(readTimeoutMs);
         connection.setUseCaches(false);
         connection.setRequestProperty("Accept", "application/json");
         connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");

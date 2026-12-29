@@ -988,6 +988,8 @@
     <string name="ev_gps_settings_title">EV GPS Plus</string>
     <string name="ev_gps_settings_summary">Battery telemetry, route SoC forecast and chargers</string>
     <string name="ev_gps_enabled_label">Enable EV GPS Plus overlay</string>
+    <string name="ev_gps_show_chargers_label">Show charging stations on the map</string>
+    <string name="ev_gps_auto_add_chargers_label">Automatically add best charging stops to the route</string>
     <string name="ev_gps_security_note">No token is embedded in this APK. The backend URL and Bearer token are stored only on this device.</string>
     <string name="ev_gps_url_label">Backend URL</string>
     <string name="ev_gps_url_hint">https://ev-gps-plus.tail70ce0f.ts.net</string>
@@ -1009,6 +1011,7 @@
     <string name="ev_gps_hud_stop_fmt">Stop %1$d: %2$d%%</string>
     <string name="ev_gps_hud_dest_fmt">Dest: %1$d%%</string>
     <string name="ev_gps_hud_chargers_fmt">%1$d chargers</string>
+    <string name="ev_gps_hud_rec_stops_fmt">+%1$d charge stop(s)</string>
     <string name="ev_gps_hud_tap_to_configure">Tap to configure</string>
     <string name="ev_gps_hud_updating">Updating…</string>
 </resources>
