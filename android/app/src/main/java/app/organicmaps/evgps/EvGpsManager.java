@@ -49,6 +49,7 @@ public final class EvGpsManager
   private static final long ROUTE_DEBOUNCE_MS = 600L;
   private static final long CHANGE_CARD_COOLDOWN_MS = 45_000L;
   private static final long NAVIGATION_WEATHER_POLL_MS = 5 * 60_000L;
+  private static final int MAX_MAP_CHARGER_MARKERS = 400;
 
   @ColorInt
   private static final int CHARGER_COLOR_FAST = 0xFF0E9F6E; // >= 50 kW
@@ -89,6 +90,18 @@ public final class EvGpsManager
   private boolean mRouteLoading;
   private boolean mAiRefreshing;
   private boolean mForegroundActive;
+  private boolean mOfflineFetchStarted;
+  private boolean mBookmarksListenerRegistered;
+
+  private final BookmarkManager.BookmarksLoadingListener mBookmarksLoadingListener =
+      new BookmarkManager.BookmarksLoadingListener() {
+        @Override
+        public void onBookmarksLoadingFinished()
+        {
+          mLastRenderedChargersSignature = null;
+          reRenderChargersIfNeeded();
+        }
+      };
 
   private long mLastVehicleFetchMs;
   private long mLastRouteFetchMs;
@@ -205,6 +218,62 @@ public final class EvGpsManager
   {
     mForegroundActive = active;
     syncNavigationWeatherMonitor();
+    if (active)
+    {
+      ensureBookmarksListenerRegistered();
+      maybeAutoFetchOfflineChargers();
+    }
+  }
+
+  private void ensureBookmarksListenerRegistered()
+  {
+    if (mBookmarksListenerRegistered || !Map.isEngineCreated())
+      return;
+    try
+    {
+      BookmarkManager.INSTANCE.addLoadingListener(mBookmarksLoadingListener);
+      mBookmarksListenerRegistered = true;
+    }
+    catch (Throwable t)
+    {
+      Logger.w(TAG, "Não foi possível registrar BookmarksLoadingListener", t);
+    }
+  }
+
+  private void maybeAutoFetchOfflineChargers()
+  {
+    if (mOfflineFetchStarted || !mOfflineChargers.isEmpty() || !mPrefs.isEnabled()
+        || !mPrefs.isShowChargersOnMap() || !mPrefs.hasApiToken())
+      return;
+    mOfflineFetchStarted = true;
+    mApiClient.downloadOfflineChargers(150.0, false, new EvGpsApiClient.ApiCallback() {
+      @Override
+      public void onSuccess(@NonNull String responseBody)
+      {
+        try
+        {
+          final List<EvGpsModels.ChargerInfo> list = EvGpsModels.parseChargersList(responseBody);
+          if (!list.isEmpty())
+          {
+            mCache.saveOfflineChargers(responseBody);
+            mOfflineChargers = list;
+            mLastRenderedChargersSignature = null;
+            reRenderChargersIfNeeded();
+          }
+        }
+        catch (JSONException e)
+        {
+          Logger.w(TAG, "Falha ao ler resposta de /api/chargers/offline", e);
+        }
+      }
+
+      @Override
+      public void onError(int httpCode, @NonNull String message)
+      {
+        mOfflineFetchStarted = false;
+        Logger.w(TAG, "Falha ao buscar eletropostos offline automaticamente: " + message);
+      }
+    });
   }
 
   private void syncNavigationWeatherMonitor()
@@ -996,7 +1065,7 @@ public final class EvGpsManager
         final List<Long> fastIds = new ArrayList<>();
         final List<Long> stdIds = new ArrayList<>();
 
-        for (EvGpsModels.ChargerInfo charger : chargers)
+        for (EvGpsModels.ChargerInfo charger : limitChargersForMap(chargers))
         {
           final Bookmark created = BookmarkManager.INSTANCE.addNewBookmark(charger.lat, charger.lon);
           if (created == null)
@@ -1057,6 +1126,22 @@ public final class EvGpsManager
     return arr;
   }
 
+  @NonNull
+  private List<EvGpsModels.ChargerInfo> limitChargersForMap(@NonNull List<EvGpsModels.ChargerInfo> chargers)
+  {
+    if (chargers.size() <= MAX_MAP_CHARGER_MARKERS)
+      return chargers;
+    final List<EvGpsModels.ChargerInfo> copy = new ArrayList<>(chargers);
+    final EvGpsModels.RouteEstimateResult route = mRouteEstimate;
+    if (route != null && !route.stops.isEmpty())
+    {
+      final double refLat = route.stops.get(0).lat;
+      final double refLon = route.stops.get(0).lon;
+      copy.sort(Comparator.comparingDouble(c -> haversineKm(refLat, refLon, c.lat, c.lon)));
+    }
+    return copy.subList(0, MAX_MAP_CHARGER_MARKERS);
+  }
+
   private static long findOrCreateChargersCategory(boolean createIfMissing)
   {
     final List<BookmarkCategory> categories = BookmarkManager.INSTANCE.getCategories();
@@ -1096,7 +1181,7 @@ public final class EvGpsManager
   @NonNull
   private static String formatChargerDescription(@NonNull EvGpsModels.ChargerInfo charger)
   {
-    final StringBuilder sb = new StringBuilder("EV GPS Plus");
+    final StringBuilder sb = new StringBuilder("Eletroposto · EV GPS Plus");
     if (charger.operator != null)
       sb.append("\nOperador: ").append(charger.operator);
     if (charger.powerKw != null && charger.powerKw > 0)

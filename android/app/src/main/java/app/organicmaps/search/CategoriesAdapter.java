@@ -16,6 +16,7 @@ import androidx.annotation.StringRes;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
 import app.organicmaps.R;
+import app.organicmaps.evgps.EvGpsManager;
 import app.organicmaps.sdk.search.DisplayedCategories;
 import app.organicmaps.sdk.util.Language;
 import java.lang.annotation.Retention;
@@ -61,18 +62,20 @@ class CategoriesAdapter extends RecyclerView.Adapter<CategoriesAdapter.ViewHolde
     final String[] keys = DisplayedCategories.nativeGetKeys();
     final int numKeys = keys.length;
 
-    mCategoryResIds = new int[numKeys];
-    mIconResIds = new int[numKeys];
+    mCategoryResIds = new int[numKeys + 1];
+    mIconResIds = new int[numKeys + 1];
+    mCategoryResIds[0] = R.string.category_ev_charging;
+    mIconResIds[0] = R.drawable.ic_category_ev_charging;
     for (int i = 0; i < numKeys; i++)
     {
       String key = keys[i];
-      mCategoryResIds[i] = getStringResIdByKey(activity.getResources(), packageName, key);
+      mCategoryResIds[i + 1] = getStringResIdByKey(activity.getResources(), packageName, key);
 
-      if (mCategoryResIds[i] == 0)
+      if (mCategoryResIds[i + 1] == 0)
         throw new IllegalStateException("Can't get string resource id for category:" + key);
 
-      mIconResIds[i] = getDrawableResIdByKey(activity.getApplicationContext(), packageName, key);
-      if (mIconResIds[i] == 0)
+      mIconResIds[i + 1] = getDrawableResIdByKey(activity.getApplicationContext(), packageName, key);
+      if (mIconResIds[i + 1] == 0)
         throw new IllegalStateException("Can't get icon resource id for category:" + key);
     }
   }
@@ -183,6 +186,13 @@ class CategoriesAdapter extends RecyclerView.Adapter<CategoriesAdapter.ViewHolde
 
       @StringRes
       final int categoryId = mCategoryResIds[position];
+
+      if (categoryId == R.string.category_ev_charging)
+      {
+        EvGpsManager.getInstance(v.getContext()).reRenderChargersIfNeeded();
+        mListener.onSearchCategorySelected("Eletroposto ");
+        return;
+      }
 
       /// @todo Pass the correct input language. Now the Core always matches "en" together with "m_inputLocale".
       /// We expect that Language.getDefaultLocale() will be called further inside.

@@ -1029,4 +1029,5 @@
     <string name="ev_gps_downloading_chargers">Baixando eletropostos da região…</string>
     <string name="ev_gps_downloaded_chargers_fmt">%1$d eletropostos salvos e exibidos no mapa</string>
     <string name="ev_gps_download_chargers_err_fmt">Erro ao baixar eletropostos: %1$s</string>
+    <string name="category_ev_charging">Eletropostos</string>
 </resources>
