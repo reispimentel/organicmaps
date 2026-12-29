@@ -1,0 +1,720 @@
+package app.organicmaps.evgps;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import androidx.annotation.ColorInt;
+import androidx.annotation.MainThread;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import app.organicmaps.sdk.Framework;
+import app.organicmaps.sdk.Map;
+import app.organicmaps.sdk.bookmarks.data.Bookmark;
+import app.organicmaps.sdk.bookmarks.data.BookmarkCategory;
+import app.organicmaps.sdk.bookmarks.data.BookmarkInfo;
+import app.organicmaps.sdk.bookmarks.data.BookmarkManager;
+import app.organicmaps.sdk.bookmarks.data.Icon;
+import app.organicmaps.sdk.routing.RouteMarkData;
+import app.organicmaps.sdk.routing.RouteMarkType;
+import app.organicmaps.sdk.routing.RoutingController;
+import app.organicmaps.sdk.routing.RoutingInfo;
+import app.organicmaps.sdk.util.Distance;
+import app.organicmaps.sdk.util.log.Logger;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Orquestrador thread-safe do EV GPS Plus.
+ * - Consulta /api/vehicle com throttle e fallback automático para cache offline.
+ * - Envia a rota ativa (origem, paradas intermediárias, destino e distância) para
+ *   /api/route/estimate com debounce/throttle e fallback para cache offline.
+ * - Renderiza os eletropostos retornados em uma categoria dedicada de Bookmarks
+ *   ("EV GPS Plus — Eletropostos") sem duplicação.
+ */
+public final class EvGpsManager
+{
+  private static final String TAG = "EvGpsManager";
+  public static final String CHARGERS_CATEGORY_NAME = "EV GPS Plus — Eletropostos";
+
+  private static final long VEHICLE_THROTTLE_MS = 30_000L;
+  private static final long ROUTE_THROTTLE_MS = 15_000L;
+  private static final long ROUTE_DEBOUNCE_MS = 600L;
+
+  @ColorInt
+  private static final int CHARGER_COLOR_FAST = 0xFF0E9F6E; // >= 50 kW
+  @ColorInt
+  private static final int CHARGER_COLOR_STANDARD = 0xFF1A56DB; // < 50 kW ou desconhecido
+
+  public interface Listener
+  {
+    @MainThread
+    void onEvGpsStateChanged(@Nullable EvGpsModels.VehicleState vehicleState,
+                             @Nullable EvGpsModels.RouteEstimateResult routeEstimate,
+                             boolean isLoading,
+                             @Nullable String lastError);
+  }
+
+  private static volatile EvGpsManager sInstance;
+
+  private final Context mAppContext;
+  private final EvGpsPrefs mPrefs;
+  private final EvGpsCache mCache;
+  private final EvGpsApiClient mApiClient;
+  private final Handler mMainHandler;
+  private final CopyOnWriteArrayList<Listener> mListeners = new CopyOnWriteArrayList<>();
+
+  @Nullable
+  private EvGpsModels.VehicleState mVehicleState;
+  @Nullable
+  private EvGpsModels.RouteEstimateResult mRouteEstimate;
+  @Nullable
+  private String mLastError;
+  private boolean mVehicleLoading;
+  private boolean mRouteLoading;
+
+  private long mLastVehicleFetchMs;
+  private long mLastRouteFetchMs;
+  @Nullable
+  private String mLastRouteKey;
+  @Nullable
+  private String mLastRenderedChargersSignature;
+
+  private final Runnable mDebouncedRouteEstimate = () -> estimateActiveRoute(false);
+
+  public static EvGpsManager getInstance(@NonNull Context context)
+  {
+    EvGpsManager local = sInstance;
+    if (local == null)
+    {
+      synchronized (EvGpsManager.class)
+      {
+        local = sInstance;
+        if (local == null)
+        {
+          local = new EvGpsManager(context.getApplicationContext());
+          sInstance = local;
+        }
+      }
+    }
+    return local;
+  }
+
+  private EvGpsManager(@NonNull Context appContext)
+  {
+    mAppContext = appContext;
+    mPrefs = new EvGpsPrefs(appContext);
+    mCache = new EvGpsCache(appContext);
+    mApiClient = new EvGpsApiClient(mPrefs);
+    mMainHandler = new Handler(Looper.getMainLooper());
+    hydrateFromCache();
+  }
+
+  @NonNull
+  public EvGpsPrefs getPrefs()
+  {
+    return mPrefs;
+  }
+
+  @NonNull
+  public EvGpsCache getCache()
+  {
+    return mCache;
+  }
+
+  @NonNull
+  public EvGpsApiClient getApiClient()
+  {
+    return mApiClient;
+  }
+
+  @Nullable
+  public EvGpsModels.VehicleState getVehicleState()
+  {
+    return mVehicleState;
+  }
+
+  @Nullable
+  public EvGpsModels.RouteEstimateResult getRouteEstimate()
+  {
+    return mRouteEstimate;
+  }
+
+  @Nullable
+  public String getLastError()
+  {
+    return mLastError;
+  }
+
+  public boolean isLoading()
+  {
+    return mVehicleLoading || mRouteLoading;
+  }
+
+  public void addListener(@NonNull Listener listener)
+  {
+    mListeners.addIfAbsent(listener);
+    notifyListenerOnMain(listener);
+  }
+
+  public void removeListener(@NonNull Listener listener)
+  {
+    mListeners.remove(listener);
+  }
+
+  public void onPreferencesChanged()
+  {
+    mMainHandler.removeCallbacks(mDebouncedRouteEstimate);
+    mLastVehicleFetchMs = 0L;
+    mLastRouteFetchMs = 0L;
+    mLastRouteKey = null;
+    if (!mPrefs.isEnabled())
+    {
+      mVehicleLoading = false;
+      mRouteLoading = false;
+      mLastError = null;
+      notifyAllListeners();
+      return;
+    }
+    refreshAll(true);
+  }
+
+  public void clearCache()
+  {
+    mCache.clear();
+    mLastRouteKey = null;
+    mLastRouteFetchMs = 0L;
+    mLastVehicleFetchMs = 0L;
+    mLastRenderedChargersSignature = null;
+    mVehicleState = null;
+    mRouteEstimate = null;
+    mLastError = null;
+    notifyAllListeners();
+  }
+
+  public void refreshAll(boolean force)
+  {
+    if (!mPrefs.isEnabled())
+      return;
+    refreshVehicle(force);
+    estimateActiveRoute(force);
+  }
+
+  public void onRoutingUpdated()
+  {
+    if (!mPrefs.isEnabled())
+      return;
+    mMainHandler.removeCallbacks(mDebouncedRouteEstimate);
+    mMainHandler.postDelayed(mDebouncedRouteEstimate, ROUTE_DEBOUNCE_MS);
+  }
+
+  public void refreshVehicle(boolean force)
+  {
+    if (!mPrefs.isEnabled())
+      return;
+
+    final long now = System.currentTimeMillis();
+    if (!force && (mVehicleLoading || (mLastVehicleFetchMs > 0L && now - mLastVehicleFetchMs < VEHICLE_THROTTLE_MS)))
+      return;
+
+    mVehicleLoading = true;
+    mLastVehicleFetchMs = now;
+    notifyAllListeners();
+
+    mApiClient.fetchVehicle(new EvGpsApiClient.ApiCallback() {
+      @Override
+      public void onSuccess(@NonNull String responseBody)
+      {
+        mVehicleLoading = false;
+        try
+        {
+          final EvGpsModels.VehicleState parsed = EvGpsModels.parseVehicle(responseBody, false,
+                                                                           System.currentTimeMillis(), null);
+          mCache.saveVehicle(responseBody);
+          mVehicleState = parsed;
+          mLastError = null;
+        }
+        catch (JSONException e)
+        {
+          Logger.w(TAG, "Falha ao interpretar resposta de /api/vehicle", e);
+          applyVehicleCacheFallback("Resposta inválida do servidor");
+        }
+        notifyAllListeners();
+      }
+
+      @Override
+      public void onError(int httpCode, @NonNull String message)
+      {
+        mVehicleLoading = false;
+        Logger.w(TAG, "Erro ao consultar /api/vehicle (" + httpCode + "): " + message);
+        applyVehicleCacheFallback(message);
+        notifyAllListeners();
+      }
+    });
+  }
+
+  public void estimateActiveRoute(boolean force)
+  {
+    if (!mPrefs.isEnabled())
+      return;
+
+    if (!Map.isEngineCreated())
+      return;
+
+    final RouteSnapshot snapshot = readActiveRoute();
+    if (snapshot == null)
+    {
+      if (mRouteEstimate != null || mLastRouteKey != null)
+      {
+        mRouteEstimate = null;
+        mLastRouteKey = null;
+        notifyAllListeners();
+      }
+      return;
+    }
+
+    final long now = System.currentTimeMillis();
+    final boolean routeChanged = !snapshot.routeKey.equals(mLastRouteKey);
+    if (!force && (mRouteLoading || (!routeChanged && mLastRouteFetchMs > 0L
+        && now - mLastRouteFetchMs < ROUTE_THROTTLE_MS)))
+      return;
+
+    final String requestBody;
+    try
+    {
+      requestBody = buildEstimateRequestJson(snapshot);
+    }
+    catch (JSONException e)
+    {
+      Logger.w(TAG, "Falha ao montar JSON de /api/route/estimate", e);
+      return;
+    }
+
+    mRouteLoading = true;
+    mLastRouteKey = snapshot.routeKey;
+    mLastRouteFetchMs = now;
+    notifyAllListeners();
+
+    mApiClient.estimateRoute(requestBody, new EvGpsApiClient.ApiCallback() {
+      @Override
+      public void onSuccess(@NonNull String responseBody)
+      {
+        mRouteLoading = false;
+        try
+        {
+          final EvGpsModels.RouteEstimateResult parsed =
+              EvGpsModels.parseRouteEstimate(responseBody, false, System.currentTimeMillis(), null);
+          mCache.saveRouteEstimate(responseBody, snapshot.routeKey);
+          mRouteEstimate = parsed;
+          mLastError = null;
+          renderChargersOnMap(parsed.chargers);
+        }
+        catch (JSONException e)
+        {
+          Logger.w(TAG, "Falha ao interpretar resposta de /api/route/estimate", e);
+          applyRouteCacheFallback("Resposta inválida do servidor");
+        }
+        notifyAllListeners();
+      }
+
+      @Override
+      public void onError(int httpCode, @NonNull String message)
+      {
+        mRouteLoading = false;
+        Logger.w(TAG, "Erro ao consultar /api/route/estimate (" + httpCode + "): " + message);
+        applyRouteCacheFallback(message);
+        notifyAllListeners();
+      }
+    });
+  }
+
+  public void reRenderChargersIfNeeded()
+  {
+    final EvGpsModels.RouteEstimateResult estimate = mRouteEstimate;
+    if (estimate != null && !estimate.chargers.isEmpty())
+      renderChargersOnMap(estimate.chargers);
+  }
+
+  private void hydrateFromCache()
+  {
+    final EvGpsCache.Entry vehicleEntry = mCache.loadVehicle();
+    if (vehicleEntry != null)
+    {
+      try
+      {
+        mVehicleState = EvGpsModels.parseVehicle(vehicleEntry.json, true, vehicleEntry.timestampMs, null);
+      }
+      catch (JSONException e)
+      {
+        Logger.w(TAG, "Cache de veículo inválido", e);
+      }
+    }
+
+    final EvGpsCache.Entry routeEntry = mCache.loadRouteEstimate();
+    if (routeEntry != null)
+    {
+      try
+      {
+        mRouteEstimate = EvGpsModels.parseRouteEstimate(routeEntry.json, true, routeEntry.timestampMs, null);
+      }
+      catch (JSONException e)
+      {
+        Logger.w(TAG, "Cache de estimativa de rota inválido", e);
+      }
+    }
+  }
+
+  private void applyVehicleCacheFallback(@NonNull String errorMessage)
+  {
+    mLastError = errorMessage;
+    final EvGpsCache.Entry cached = mCache.loadVehicle();
+    if (cached != null)
+    {
+      try
+      {
+        mVehicleState = EvGpsModels.parseVehicle(cached.json, true, cached.timestampMs, errorMessage);
+        return;
+      }
+      catch (JSONException e)
+      {
+        Logger.w(TAG, "Falha ao ler cache de veículo", e);
+      }
+    }
+    if (mVehicleState != null)
+      mVehicleState = mVehicleState.withCacheState(true, mVehicleState.cacheTimestampMs, errorMessage);
+  }
+
+  private void applyRouteCacheFallback(@NonNull String errorMessage)
+  {
+    mLastError = errorMessage;
+    final EvGpsCache.Entry cached = mCache.loadRouteEstimate();
+    if (cached != null)
+    {
+      try
+      {
+        final EvGpsModels.RouteEstimateResult parsed =
+            EvGpsModels.parseRouteEstimate(cached.json, true, cached.timestampMs, errorMessage);
+        mRouteEstimate = parsed;
+        renderChargersOnMap(parsed.chargers);
+        return;
+      }
+      catch (JSONException e)
+      {
+        Logger.w(TAG, "Falha ao ler cache de rota", e);
+      }
+    }
+    if (mRouteEstimate != null)
+      mRouteEstimate = mRouteEstimate.withCacheState(true, mRouteEstimate.cacheTimestampMs, errorMessage);
+  }
+
+  @Nullable
+  private RouteSnapshot readActiveRoute()
+  {
+    final RoutingController routing = RoutingController.get();
+    if (!routing.isPlanning() && !routing.isNavigating() && !routing.isBuilt())
+      return null;
+
+    final RouteMarkData[] marks;
+    try
+    {
+      marks = Framework.nativeGetRoutePoints();
+    }
+    catch (Throwable t)
+    {
+      Logger.w(TAG, "Não foi possível ler pontos da rota", t);
+      return null;
+    }
+
+    if (marks == null || marks.length < 2)
+      return null;
+
+    RouteMarkData origin = null;
+    RouteMarkData destination = null;
+    final List<RouteMarkData> intermediates = new ArrayList<>();
+
+    for (RouteMarkData mark : marks)
+    {
+      if (mark == null)
+        continue;
+      if (mark.mPointType == RouteMarkType.Start)
+        origin = mark;
+      else if (mark.mPointType == RouteMarkType.Finish)
+        destination = mark;
+      else if (mark.mPointType == RouteMarkType.Intermediate)
+        intermediates.add(mark);
+    }
+
+    if (origin == null || destination == null)
+      return null;
+
+    intermediates.sort(Comparator.comparingInt(m -> m.mIntermediateIndex));
+
+    double distanceKm = -1.0;
+    try
+    {
+      final RoutingInfo info = routing.isNavigating()
+          ? Framework.nativeGetRouteFollowingInfo()
+          : routing.getCachedRoutingInfo();
+      if (info != null && info.distToTarget != null && info.distToTarget.isValid())
+        distanceKm = distanceToKm(info.distToTarget);
+    }
+    catch (Throwable t)
+    {
+      Logger.w(TAG, "Não foi possível obter distância da rota do core", t);
+    }
+
+    if (distanceKm <= 0.0)
+      distanceKm = computePolylineHaversineKm(origin, intermediates, destination);
+
+    final StringBuilder keyBuilder = new StringBuilder();
+    appendCoordKey(keyBuilder, origin.mLat, origin.mLon);
+    for (RouteMarkData stop : intermediates)
+    {
+      keyBuilder.append('|');
+      appendCoordKey(keyBuilder, stop.mLat, stop.mLon);
+    }
+    keyBuilder.append('|');
+    appendCoordKey(keyBuilder, destination.mLat, destination.mLon);
+    keyBuilder.append('|').append(Math.round(distanceKm));
+    keyBuilder.append('|').append(String.format(Locale.US, "%.1f", mPrefs.getChargerCorridorKm()));
+
+    return new RouteSnapshot(origin, intermediates, destination, distanceKm, keyBuilder.toString());
+  }
+
+  @NonNull
+  private String buildEstimateRequestJson(@NonNull RouteSnapshot snapshot) throws JSONException
+  {
+    final JSONObject root = new JSONObject();
+    root.put("origin", toPointJson(snapshot.origin, null));
+
+    final JSONArray interArray = new JSONArray();
+    for (int i = 0; i < snapshot.intermediates.size(); i++)
+      interArray.put(toPointJson(snapshot.intermediates.get(i), i));
+    root.put("intermediates", interArray);
+
+    root.put("destination", toPointJson(snapshot.destination, null));
+    root.put("distance_km", Math.round(snapshot.distanceKm * 100.0) / 100.0);
+    root.put("charger_corridor_km", mPrefs.getChargerCorridorKm());
+    if (mVehicleState != null && mVehicleState.socPercent != null)
+      root.put("vehicle_soc_percent", mVehicleState.socPercent);
+    return root.toString();
+  }
+
+  @NonNull
+  private static JSONObject toPointJson(@NonNull RouteMarkData mark, @Nullable Integer index) throws JSONException
+  {
+    final JSONObject obj = new JSONObject();
+    obj.put("lat", mark.mLat);
+    obj.put("lon", mark.mLon);
+    if (!TextUtils.isEmpty(mark.mTitle))
+      obj.put("name", mark.mTitle);
+    if (index != null)
+      obj.put("index", index);
+    return obj;
+  }
+
+  private void renderChargersOnMap(@NonNull List<EvGpsModels.ChargerInfo> chargers)
+  {
+    final String signature = buildChargersSignature(chargers);
+    if (signature.equals(mLastRenderedChargersSignature))
+      return;
+
+    mMainHandler.post(() -> {
+      try
+      {
+        if (!Map.isEngineCreated() || BookmarkManager.INSTANCE.isAsyncBookmarksLoadingInProgress())
+          return;
+
+        final long categoryId = findOrCreateChargersCategory(!chargers.isEmpty());
+        if (categoryId < 0)
+          return;
+
+        final BookmarkCategory category = BookmarkManager.INSTANCE.getCategoryById(categoryId);
+        final long[] existingIds = category.getBookmarkIds();
+        if (existingIds.length > 0)
+          BookmarkManager.INSTANCE.deleteBookmarksAndTracks(existingIds, new long[0], new long[0]);
+
+        for (EvGpsModels.ChargerInfo charger : chargers)
+        {
+          final Bookmark created = BookmarkManager.INSTANCE.addNewBookmark(charger.lat, charger.lon);
+          if (created == null)
+            continue;
+          final long bookmarkId = created.getBookmarkId();
+          if (created.getCategoryId() != categoryId)
+            created.setCategoryId(categoryId);
+
+          final BookmarkInfo info = BookmarkManager.INSTANCE.getBookmarkInfo(bookmarkId);
+          if (info == null)
+            continue;
+
+          final String title = formatChargerTitle(charger);
+          final String description = formatChargerDescription(charger);
+          final int color = charger.powerKw != null && charger.powerKw >= 50.0
+              ? CHARGER_COLOR_FAST
+              : CHARGER_COLOR_STANDARD;
+          final Icon currentIcon = info.getIcon();
+          final Icon newIcon = new Icon(color, currentIcon.getType());
+          info.update(title, newIcon, description);
+        }
+
+        mLastRenderedChargersSignature = signature;
+        Logger.i(TAG, "Eletropostos renderizados no mapa: " + chargers.size());
+      }
+      catch (Throwable t)
+      {
+        Logger.w(TAG, "Falha ao atualizar bookmarks de eletropostos", t);
+      }
+    });
+  }
+
+  private static long findOrCreateChargersCategory(boolean createIfMissing)
+  {
+    final List<BookmarkCategory> categories = BookmarkManager.INSTANCE.getCategories();
+    for (BookmarkCategory category : categories)
+    {
+      if (CHARGERS_CATEGORY_NAME.equals(category.getName()))
+        return category.getId();
+    }
+    if (!createIfMissing)
+      return -1L;
+    return BookmarkManager.INSTANCE.createCategory(CHARGERS_CATEGORY_NAME);
+  }
+
+  @NonNull
+  private static String buildChargersSignature(@NonNull List<EvGpsModels.ChargerInfo> chargers)
+  {
+    final StringBuilder sb = new StringBuilder();
+    sb.append(chargers.size());
+    for (EvGpsModels.ChargerInfo c : chargers)
+    {
+      sb.append('|').append(c.id)
+          .append(':').append(String.format(Locale.US, "%.4f,%.4f", c.lat, c.lon))
+          .append(':').append(c.name)
+          .append(':').append(c.powerKw == null ? "" : Math.round(c.powerKw));
+    }
+    return sb.toString();
+  }
+
+  @NonNull
+  private static String formatChargerTitle(@NonNull EvGpsModels.ChargerInfo charger)
+  {
+    if (charger.powerKw != null && charger.powerKw > 0)
+      return String.format(Locale.US, "⚡ %s (%.0f kW)", charger.name, charger.powerKw);
+    return "⚡ " + charger.name;
+  }
+
+  @NonNull
+  private static String formatChargerDescription(@NonNull EvGpsModels.ChargerInfo charger)
+  {
+    final StringBuilder sb = new StringBuilder("EV GPS Plus");
+    if (charger.operator != null)
+      sb.append("\nOperador: ").append(charger.operator);
+    if (charger.powerKw != null && charger.powerKw > 0)
+      sb.append("\nPotência: ").append(String.format(Locale.US, "%.0f kW", charger.powerKw));
+    if (charger.connectors != null)
+      sb.append("\nConectores: ").append(charger.connectors);
+    if (charger.distanceFromRouteKm != null)
+      sb.append("\nDesvio da rota: ").append(String.format(Locale.US, "%.1f km", charger.distanceFromRouteKm));
+    if (charger.status != null)
+      sb.append("\nStatus: ").append(charger.status);
+    if (charger.address != null)
+      sb.append("\nEndereço: ").append(charger.address);
+    return sb.toString();
+  }
+
+  private static double distanceToKm(@NonNull Distance distance)
+  {
+    final double value = distance.mDistance;
+    if (distance.mUnits == null)
+      return value / 1000.0;
+    return switch (distance.mUnits)
+    {
+      case Meters -> value / 1000.0;
+      case Kilometers -> value;
+      case Feet -> value * 0.0003048;
+      case Miles -> value * 1.609344;
+    };
+  }
+
+  private static double computePolylineHaversineKm(@NonNull RouteMarkData origin,
+                                                   @NonNull List<RouteMarkData> intermediates,
+                                                   @NonNull RouteMarkData destination)
+  {
+    double total = 0.0;
+    RouteMarkData prev = origin;
+    for (RouteMarkData stop : intermediates)
+    {
+      total += haversineKm(prev.mLat, prev.mLon, stop.mLat, stop.mLon);
+      prev = stop;
+    }
+    total += haversineKm(prev.mLat, prev.mLon, destination.mLat, destination.mLon);
+    return total;
+  }
+
+  private static double haversineKm(double lat1, double lon1, double lat2, double lon2)
+  {
+    final double r = 6371.0;
+    final double dLat = Math.toRadians(lat2 - lat1);
+    final double dLon = Math.toRadians(lon2 - lon1);
+    final double a = Math.sin(dLat / 2.0) * Math.sin(dLat / 2.0)
+        + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+        * Math.sin(dLon / 2.0) * Math.sin(dLon / 2.0);
+    final double c = 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
+    return r * c;
+  }
+
+  private static void appendCoordKey(@NonNull StringBuilder sb, double lat, double lon)
+  {
+    sb.append(String.format(Locale.US, "%.3f,%.3f", lat, lon));
+  }
+
+  private void notifyAllListeners()
+  {
+    mMainHandler.post(() -> {
+      for (Listener listener : mListeners)
+        notifyListener(listener);
+    });
+  }
+
+  private void notifyListenerOnMain(@NonNull Listener listener)
+  {
+    if (Looper.myLooper() == Looper.getMainLooper())
+      notifyListener(listener);
+    else
+      mMainHandler.post(() -> notifyListener(listener));
+  }
+
+  private void notifyListener(@NonNull Listener listener)
+  {
+    listener.onEvGpsStateChanged(mVehicleState, mRouteEstimate, isLoading(), mLastError);
+  }
+
+  private static final class RouteSnapshot
+  {
+    @NonNull
+    final RouteMarkData origin;
+    @NonNull
+    final List<RouteMarkData> intermediates;
+    @NonNull
+    final RouteMarkData destination;
+    final double distanceKm;
+    @NonNull
+    final String routeKey;
+
+    RouteSnapshot(@NonNull RouteMarkData origin, @NonNull List<RouteMarkData> intermediates,
+                  @NonNull RouteMarkData destination, double distanceKm, @NonNull String routeKey)
+    {
+      this.origin = origin;
+      this.intermediates = intermediates;
+      this.destination = destination;
+      this.distanceKm = distanceKm;
+      this.routeKey = routeKey;
+    }
+  }
+}

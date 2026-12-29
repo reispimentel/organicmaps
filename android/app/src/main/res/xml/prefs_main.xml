@@ -165,6 +165,13 @@
       android:order="5"
       android:title="@string/driving_options_title">
     </PreferenceScreen>
+    <Preference
+      android:key="@string/pref_ev_gps_plus"
+      android:order="6"
+      android:persistent="false"
+      app:singleLineTitle="false"
+      android:summary="@string/ev_gps_settings_summary"
+      android:title="@string/ev_gps_settings_title" />
   </androidx.preference.PreferenceCategory>
   <androidx.preference.PreferenceCategory
     android:key="@string/pref_privacy"

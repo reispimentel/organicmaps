@@ -60,6 +60,8 @@ import app.organicmaps.downloader.OnmapDownloader;
 import app.organicmaps.editor.EditorActivity;
 import app.organicmaps.editor.FeatureCategoryActivity;
 import app.organicmaps.editor.OsmLoginActivity;
+import app.organicmaps.evgps.EvGpsHudController;
+import app.organicmaps.evgps.EvGpsManager;
 import app.organicmaps.help.HelpActivity;
 import app.organicmaps.intent.Factory;
 import app.organicmaps.intent.IntentProcessor;
@@ -168,6 +170,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
   private TextView mPointChooserHint;
 
   private NavigationController mNavigationController;
+  @Nullable
+  private EvGpsHudController mEvGpsHudController;
   @Nullable
   private OnmapDownloader mOnmapDownloader;
 
@@ -570,6 +574,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
       if (!Boolean.TRUE.equals(enabled)
           && !Boolean.TRUE.equals(mRoutingPlanViewModel.getIsPointChooserActive().getValue()))
         RoutingController.get().cancelPoiPick();
+      updateEvGpsHudSuppression();
     });
 
     // Note: You must call registerForActivityResult() before the fragment or activity is created.
@@ -647,6 +652,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
         updateCompassOffset(trackRecorderOffset + systemBars.top, systemBars.right);
       refreshLightStatusBar();
       updateBottomWidgetsOffset(systemBars.left);
+      if (mEvGpsHudController != null)
+        mEvGpsHudController.applyInsets(systemBars.top, systemBars.left);
       mCurrentWindowInsets = windowInsets;
       return windowInsets;
     });
@@ -672,6 +679,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     initNavigationButtons();
 
     mNavigationController = new NavigationController(this, this, this::updateBottomWidgetsOffset);
+    mEvGpsHudController = new EvGpsHudController(this, findViewById(R.id.ev_gps_hud));
     // TrafficManager.INSTANCE.attach(mNavigationController);
     initOnmapDownloader();
     initPositionChooser();
@@ -1062,6 +1070,9 @@ public class MwmActivity extends BaseMwmFragmentActivity
 
     mNavigationController.refresh();
     refreshLightStatusBar();
+    updateEvGpsHudSuppression();
+    if (mEvGpsHudController != null)
+      mEvGpsHudController.onResume();
 
     MwmApplication.from(this).getSensorHelper().addListener(this);
   }
@@ -1096,6 +1107,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Override
   protected void onPause()
   {
+    if (mEvGpsHudController != null)
+      mEvGpsHudController.onPause();
     if (mOnmapDownloader != null)
       mOnmapDownloader.onPause();
     MwmApplication.from(this).getSensorHelper().removeListener(this);
@@ -1409,6 +1422,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     mMapButtonsViewModel.setLayoutMode(MapButtonsController.LayoutMode.regular);
     refreshLightStatusBar();
     Utils.keepScreenOn(Config.isKeepScreenOnEnabled(), getWindow());
+    EvGpsManager.getInstance(this).onRoutingUpdated();
   }
 
   private void restoreRoutingUI(@NonNull MapButtonsController.LayoutMode layoutMode)
@@ -1442,6 +1456,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     requestPostNotificationsPermission();
     NavigationService.startForegroundService(this);
     Utils.keepScreenOn(true, getWindow());
+    EvGpsManager.getInstance(this).onRoutingUpdated();
   }
 
   @Override
@@ -1458,6 +1473,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
     closeFloatingToolbarsAndPanels();
     mMapButtonsViewModel.setLayoutMode(MapButtonsController.LayoutMode.regular);
     refreshLightStatusBar();
+    EvGpsManager.getInstance(this).onRoutingUpdated();
   }
 
   @Override
@@ -1495,6 +1511,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
   {
     forceCloseSearchFragment();
     closePlacePage();
+    EvGpsManager.getInstance(this).onRoutingUpdated();
   }
 
   @Override
@@ -1502,6 +1519,7 @@ public class MwmActivity extends BaseMwmFragmentActivity
   {
     forceCloseSearchFragment();
     closePlacePage();
+    EvGpsManager.getInstance(this).onRoutingUpdated();
   }
 
   @Override
@@ -1519,7 +1537,9 @@ public class MwmActivity extends BaseMwmFragmentActivity
 
   @Override
   public void onBuiltRoute()
-  {}
+  {
+    EvGpsManager.getInstance(this).onRoutingUpdated();
+  }
 
   @Override
   public void onCommonBuildError(int lastResultCode, @NonNull String[] lastMissingMaps)
@@ -1715,6 +1735,17 @@ public class MwmActivity extends BaseMwmFragmentActivity
       return;
 
     mNavigationController.update(Framework.nativeGetRouteFollowingInfo());
+    EvGpsManager.getInstance(this).onRoutingUpdated();
+  }
+
+  private void updateEvGpsHudSuppression()
+  {
+    if (mEvGpsHudController == null)
+      return;
+    final boolean searchOpen = mSearchPageViewModel != null
+        && Boolean.TRUE.equals(mSearchPageViewModel.getSearchEnabled().getValue());
+    final boolean choosingPosition = ChoosePositionMode.get() != ChoosePositionMode.None;
+    mEvGpsHudController.setSuppressed(searchOpen || choosingPosition);
   }
 
   @Override

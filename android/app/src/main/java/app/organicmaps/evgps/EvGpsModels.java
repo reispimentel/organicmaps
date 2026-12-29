@@ -1,0 +1,478 @@
+package app.organicmaps.evgps;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Modelos de dados e parsers resilientes (org.json) para as respostas de
+ * GET /api/vehicle e POST /api/route/estimate.
+ */
+public final class EvGpsModels
+{
+  private EvGpsModels() {}
+
+  public static final class VehicleState
+  {
+    @Nullable
+    public final Double socPercent;
+    @Nullable
+    public final Double rangeKm;
+    public final boolean isCharging;
+    @Nullable
+    public final Double batteryKwh;
+    @Nullable
+    public final Double odometerKm;
+    @Nullable
+    public final String modelName;
+    @Nullable
+    public final String updatedAt;
+    @NonNull
+    public final String rawJson;
+    public final boolean fromCache;
+    public final long cacheTimestampMs;
+    @Nullable
+    public final String offlineWarning;
+
+    public VehicleState(@Nullable Double socPercent, @Nullable Double rangeKm, boolean isCharging,
+                        @Nullable Double batteryKwh, @Nullable Double odometerKm, @Nullable String modelName,
+                        @Nullable String updatedAt, @NonNull String rawJson, boolean fromCache,
+                        long cacheTimestampMs, @Nullable String offlineWarning)
+    {
+      this.socPercent = socPercent;
+      this.rangeKm = rangeKm;
+      this.isCharging = isCharging;
+      this.batteryKwh = batteryKwh;
+      this.odometerKm = odometerKm;
+      this.modelName = modelName;
+      this.updatedAt = updatedAt;
+      this.rawJson = rawJson;
+      this.fromCache = fromCache;
+      this.cacheTimestampMs = cacheTimestampMs;
+      this.offlineWarning = offlineWarning;
+    }
+
+    @NonNull
+    public VehicleState withCacheState(boolean fromCache, long cacheTimestampMs, @Nullable String offlineWarning)
+    {
+      return new VehicleState(socPercent, rangeKm, isCharging, batteryKwh, odometerKm, modelName, updatedAt, rawJson,
+                              fromCache, cacheTimestampMs, offlineWarning);
+    }
+  }
+
+  public static final class StopEstimate
+  {
+    public final int index;
+    @NonNull
+    public final String label;
+    public final double lat;
+    public final double lon;
+    @Nullable
+    public final Double arrivalSocPercent;
+    @Nullable
+    public final Double departureSocPercent;
+    @Nullable
+    public final Double distanceFromStartKm;
+    @Nullable
+    public final Integer recommendedChargeMinutes;
+    public final boolean isDestination;
+
+    public StopEstimate(int index, @NonNull String label, double lat, double lon, @Nullable Double arrivalSocPercent,
+                        @Nullable Double departureSocPercent, @Nullable Double distanceFromStartKm,
+                        @Nullable Integer recommendedChargeMinutes, boolean isDestination)
+    {
+      this.index = index;
+      this.label = label;
+      this.lat = lat;
+      this.lon = lon;
+      this.arrivalSocPercent = arrivalSocPercent;
+      this.departureSocPercent = departureSocPercent;
+      this.distanceFromStartKm = distanceFromStartKm;
+      this.recommendedChargeMinutes = recommendedChargeMinutes;
+      this.isDestination = isDestination;
+    }
+  }
+
+  public static final class ChargerInfo
+  {
+    @NonNull
+    public final String id;
+    @NonNull
+    public final String name;
+    public final double lat;
+    public final double lon;
+    @Nullable
+    public final Double powerKw;
+    @Nullable
+    public final String operator;
+    @Nullable
+    public final String connectors;
+    @Nullable
+    public final Double distanceFromRouteKm;
+    @Nullable
+    public final String status;
+    @Nullable
+    public final String address;
+
+    public ChargerInfo(@NonNull String id, @NonNull String name, double lat, double lon, @Nullable Double powerKw,
+                       @Nullable String operator, @Nullable String connectors, @Nullable Double distanceFromRouteKm,
+                       @Nullable String status, @Nullable String address)
+    {
+      this.id = id;
+      this.name = name;
+      this.lat = lat;
+      this.lon = lon;
+      this.powerKw = powerKw;
+      this.operator = operator;
+      this.connectors = connectors;
+      this.distanceFromRouteKm = distanceFromRouteKm;
+      this.status = status;
+      this.address = address;
+    }
+  }
+
+  public static final class RouteEstimateResult
+  {
+    @Nullable
+    public final Double currentSocPercent;
+    @Nullable
+    public final Double destinationSocPercent;
+    @Nullable
+    public final Double totalDistanceKm;
+    @Nullable
+    public final Double estimatedConsumptionKwh;
+    @NonNull
+    public final List<StopEstimate> stops;
+    @NonNull
+    public final List<ChargerInfo> chargers;
+    @Nullable
+    public final AiInsights aiInsights;
+    @NonNull
+    public final String rawJson;
+    public final boolean fromCache;
+    public final long cacheTimestampMs;
+    @Nullable
+    public final String offlineWarning;
+
+    public RouteEstimateResult(@Nullable Double currentSocPercent, @Nullable Double destinationSocPercent,
+                               @Nullable Double totalDistanceKm, @Nullable Double estimatedConsumptionKwh,
+                               @NonNull List<StopEstimate> stops, @NonNull List<ChargerInfo> chargers,
+                               @Nullable AiInsights aiInsights, @NonNull String rawJson, boolean fromCache,
+                               long cacheTimestampMs, @Nullable String offlineWarning)
+    {
+      this.currentSocPercent = currentSocPercent;
+      this.destinationSocPercent = destinationSocPercent;
+      this.totalDistanceKm = totalDistanceKm;
+      this.estimatedConsumptionKwh = estimatedConsumptionKwh;
+      this.stops = Collections.unmodifiableList(new ArrayList<>(stops));
+      this.chargers = Collections.unmodifiableList(new ArrayList<>(chargers));
+      this.aiInsights = aiInsights;
+      this.rawJson = rawJson;
+      this.fromCache = fromCache;
+      this.cacheTimestampMs = cacheTimestampMs;
+      this.offlineWarning = offlineWarning;
+    }
+
+    @NonNull
+    public RouteEstimateResult withCacheState(boolean fromCache, long cacheTimestampMs,
+                                              @Nullable String offlineWarning)
+    {
+      return new RouteEstimateResult(currentSocPercent, destinationSocPercent, totalDistanceKm,
+                                     estimatedConsumptionKwh, stops, chargers, aiInsights, rawJson, fromCache,
+                                     cacheTimestampMs, offlineWarning);
+    }
+  }
+
+  public static final class AiInsights
+  {
+    @Nullable
+    public final String summary;
+    @NonNull
+    public final List<String> roadAlerts;
+    @NonNull
+    public final List<String> routeRecommendations;
+
+    public AiInsights(@Nullable String summary, @NonNull List<String> roadAlerts,
+                      @NonNull List<String> routeRecommendations)
+    {
+      this.summary = summary;
+      this.roadAlerts = Collections.unmodifiableList(new ArrayList<>(roadAlerts));
+      this.routeRecommendations = Collections.unmodifiableList(new ArrayList<>(routeRecommendations));
+    }
+
+    public boolean hasContent()
+    {
+      return (summary != null && !summary.isEmpty())
+          || !roadAlerts.isEmpty()
+          || !routeRecommendations.isEmpty();
+    }
+  }
+
+  @NonNull
+  public static VehicleState parseVehicle(@NonNull String rawJson, boolean fromCache, long cacheTimestampMs,
+                                          @Nullable String offlineWarning) throws JSONException
+  {
+    final JSONObject root = new JSONObject(rawJson);
+    final JSONObject obj = optNestedObject(root, "vehicle", "data", "state");
+
+    final Double soc = optDouble(obj, "soc_percent", "soc", "battery_percent", "battery_level", "socPercent",
+                                 "batteryPercent");
+    final Double rangeKm = optDouble(obj, "range_km", "estimated_range_km", "ev_range_km", "rangeKm");
+    final boolean isCharging = optBoolean(obj, "is_charging", "charging", "isCharging");
+    final Double batteryKwh = optDouble(obj, "battery_kwh", "battery_capacity_kwh", "usable_kwh", "batteryKwh");
+    final Double odometerKm = optDouble(obj, "odometer_km", "odometer", "mileage_km", "odometerKm");
+    final String modelName = optString(obj, "model", "name", "vehicle_name", "model_name", "modelName");
+    final String updatedAt = optString(obj, "updated_at", "timestamp", "last_updated", "updatedAt");
+
+    return new VehicleState(soc, rangeKm, isCharging, batteryKwh, odometerKm, modelName, updatedAt, rawJson, fromCache,
+                            cacheTimestampMs, offlineWarning);
+  }
+
+  @NonNull
+  public static RouteEstimateResult parseRouteEstimate(@NonNull String rawJson, boolean fromCache,
+                                                       long cacheTimestampMs, @Nullable String offlineWarning)
+      throws JSONException
+  {
+    final JSONObject root = new JSONObject(rawJson);
+    final JSONObject summary = optNestedObject(root, "estimate", "summary", "data");
+
+    final Double currentSoc = optDouble(summary, "current_soc_percent", "start_soc_percent", "soc_percent",
+                                        "current_soc", "start_soc", "currentSocPercent");
+    Double destinationSoc = optDouble(summary, "destination_soc_percent", "arrival_soc_percent", "final_soc_percent",
+                                      "destination_soc", "arrival_soc", "end_soc_percent", "destinationSocPercent");
+    final JSONObject destObj = root.optJSONObject("destination");
+    if (destinationSoc == null && destObj != null)
+      destinationSoc = optDouble(destObj, "arrival_soc_percent", "soc_percent", "arrival_soc", "soc", "final_soc");
+
+    final Double totalDistanceKm = optDouble(summary, "total_distance_km", "distance_km", "totalDistanceKm");
+    final Double consumptionKwh = optDouble(summary, "estimated_consumption_kwh", "consumption_kwh", "energy_kwh",
+                                            "estimatedConsumptionKwh");
+
+    final List<StopEstimate> stops = new ArrayList<>();
+    final JSONArray stopsArray = optArray(root, "stops", "waypoints", "intermediates", "stop_estimates");
+    if (stopsArray != null)
+    {
+      for (int i = 0; i < stopsArray.length(); i++)
+      {
+        final JSONObject s = stopsArray.optJSONObject(i);
+        if (s == null)
+          continue;
+        final double lat = optCoordinate(s, "lat", "latitude");
+        final double lon = optCoordinate(s, "lon", "lng", "longitude");
+        final String label = optStringOrDefault(s, "P" + (i + 1), "label", "name", "title", "stop_name");
+        final Double arrivalSoc = optDouble(s, "arrival_soc_percent", "estimated_soc_percent", "soc_percent",
+                                            "arrival_soc", "soc", "arrivalSocPercent");
+        final Double departureSoc = optDouble(s, "departure_soc_percent", "departure_soc", "target_soc_percent",
+                                              "departureSocPercent");
+        final Double distFromStart = optDouble(s, "distance_from_start_km", "distance_km", "cumulative_km");
+        final Integer chargeMin = optInt(s, "recommended_charge_min", "charge_minutes", "charging_minutes");
+        final boolean isDest = optBoolean(s, "is_destination", "destination", "isDestination")
+            || "destination".equalsIgnoreCase(optString(s, "type", "kind", "role"));
+        stops.add(new StopEstimate(i, label, lat, lon, arrivalSoc, departureSoc, distFromStart, chargeMin, isDest));
+        if (isDest && destinationSoc == null && arrivalSoc != null)
+          destinationSoc = arrivalSoc;
+      }
+    }
+
+    final List<ChargerInfo> chargers = new ArrayList<>();
+    final JSONArray chargersArray = optArray(root, "chargers", "charging_stations", "stations", "ev_chargers");
+    if (chargersArray != null)
+    {
+      for (int i = 0; i < chargersArray.length(); i++)
+      {
+        final JSONObject c = chargersArray.optJSONObject(i);
+        if (c == null)
+          continue;
+        final Double lat = optDouble(c, "lat", "latitude");
+        final Double lon = optDouble(c, "lon", "lng", "longitude");
+        if (lat == null || lon == null || (lat == 0.0 && lon == 0.0))
+          continue;
+        final String id = optStringOrDefault(c, "charger-" + i, "id", "station_id", "ocm_id", "uuid");
+        final String name = optStringOrDefault(c, "Eletroposto " + (i + 1), "name", "title", "station_name");
+        final Double powerKw = optDouble(c, "power_kw", "max_power_kw", "kw", "powerKw");
+        final String operator = optString(c, "operator", "network", "operator_name", "provider");
+        final String connectors = extractConnectors(c);
+        final Double distKm = optDouble(c, "distance_from_route_km", "distance_km", "detour_km", "offset_km");
+        final String status = optString(c, "status", "availability", "operational_status");
+        final String address = optString(c, "address", "location_address", "vicinity");
+        chargers.add(new ChargerInfo(id, name, lat, lon, powerKw, operator, connectors, distKm, status, address));
+      }
+    }
+
+    final AiInsights aiInsights = parseAiInsights(root.optJSONObject("ai_insights"));
+
+    return new RouteEstimateResult(currentSoc, destinationSoc, totalDistanceKm, consumptionKwh, stops, chargers,
+                                   aiInsights, rawJson, fromCache, cacheTimestampMs, offlineWarning);
+  }
+
+  @Nullable
+  private static AiInsights parseAiInsights(@Nullable JSONObject obj)
+  {
+    if (obj == null)
+      return null;
+    final String summary = optString(obj, "summary");
+    final List<String> alerts = optStringList(obj.optJSONArray("road_alerts"));
+    final List<String> recommendations = optStringList(obj.optJSONArray("route_recommendations"));
+    final AiInsights insights = new AiInsights(summary, alerts, recommendations);
+    return insights.hasContent() ? insights : null;
+  }
+
+  @NonNull
+  private static List<String> optStringList(@Nullable JSONArray arr)
+  {
+    if (arr == null || arr.length() == 0)
+      return Collections.emptyList();
+    final List<String> list = new ArrayList<>();
+    for (int i = 0; i < arr.length(); i++)
+    {
+      if (arr.isNull(i))
+        continue;
+      final String value = arr.optString(i, "").trim();
+      if (!value.isEmpty())
+        list.add(value);
+    }
+    return list;
+  }
+
+  @NonNull
+  private static JSONObject optNestedObject(@NonNull JSONObject root, @NonNull String... keys)
+  {
+    for (String key : keys)
+    {
+      final JSONObject nested = root.optJSONObject(key);
+      if (nested != null)
+        return nested;
+    }
+    return root;
+  }
+
+  @Nullable
+  private static JSONArray optArray(@NonNull JSONObject root, @NonNull String... keys)
+  {
+    for (String key : keys)
+    {
+      final JSONArray array = root.optJSONArray(key);
+      if (array != null)
+        return array;
+    }
+    return null;
+  }
+
+  @Nullable
+  private static Double optDouble(@NonNull JSONObject obj, @NonNull String... keys)
+  {
+    for (String key : keys)
+    {
+      if (obj.has(key) && !obj.isNull(key))
+      {
+        final Object value = obj.opt(key);
+        if (value instanceof Number number)
+        {
+          final double d = number.doubleValue();
+          if (!Double.isNaN(d) && !Double.isInfinite(d))
+            return d;
+        }
+        else if (value instanceof String s)
+        {
+          try
+          {
+            final double d = Double.parseDouble(s.trim());
+            if (!Double.isNaN(d) && !Double.isInfinite(d))
+              return d;
+          }
+          catch (NumberFormatException ignored)
+          {}
+        }
+      }
+    }
+    return null;
+  }
+
+  private static double optCoordinate(@NonNull JSONObject obj, @NonNull String... keys)
+  {
+    final Double value = optDouble(obj, keys);
+    return value == null ? 0.0 : value;
+  }
+
+  @Nullable
+  private static Integer optInt(@NonNull JSONObject obj, @NonNull String... keys)
+  {
+    final Double d = optDouble(obj, keys);
+    return d == null ? null : (int) Math.round(d);
+  }
+
+  private static boolean optBoolean(@NonNull JSONObject obj, @NonNull String... keys)
+  {
+    for (String key : keys)
+    {
+      if (obj.has(key) && !obj.isNull(key))
+      {
+        final Object value = obj.opt(key);
+        if (value instanceof Boolean b)
+          return b;
+        if (value instanceof Number n)
+          return n.intValue() != 0;
+        if (value instanceof String s)
+          return "true".equalsIgnoreCase(s.trim()) || "1".equals(s.trim());
+      }
+    }
+    return false;
+  }
+
+  @Nullable
+  private static String optString(@NonNull JSONObject obj, @NonNull String... keys)
+  {
+    for (String key : keys)
+    {
+      if (obj.has(key) && !obj.isNull(key))
+      {
+        final String s = obj.optString(key, "").trim();
+        if (!s.isEmpty())
+          return s;
+      }
+    }
+    return null;
+  }
+
+  @NonNull
+  private static String optStringOrDefault(@NonNull JSONObject obj, @NonNull String fallback, @NonNull String... keys)
+  {
+    final String value = optString(obj, keys);
+    return value == null ? fallback : value;
+  }
+
+  @Nullable
+  private static String extractConnectors(@NonNull JSONObject charger)
+  {
+    final JSONArray arr = charger.optJSONArray("connectors");
+    if (arr != null && arr.length() > 0)
+    {
+      final StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < arr.length(); i++)
+      {
+        final Object item = arr.opt(i);
+        final String text;
+        if (item instanceof JSONObject obj)
+          text = optString(obj, "type", "standard", "name");
+        else if (item != null)
+          text = item.toString().trim();
+        else
+          text = null;
+        if (text != null && !text.isEmpty())
+        {
+          if (sb.length() > 0)
+            sb.append(", ");
+          sb.append(text);
+        }
+      }
+      if (sb.length() > 0)
+        return sb.toString();
+    }
+    return optString(charger, "connectors", "connector_type", "plug_type", "connector");
+  }
+}

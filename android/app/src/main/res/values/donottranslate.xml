@@ -55,6 +55,7 @@
   <string name="tag_height_limited" translatable="false">height limited</string>
 
   <string name="pref_privacy" translatable="false">pref_privacy</string>
+  <string name="pref_ev_gps_plus" translatable="false">pref_ev_gps_plus</string>
   <string name="pref_search_history" translatable="false">pref_search_history</string>
   <string name="pref_bookmarks_backup" translatable="false">pref_bookmarks_backup</string>
   <string name="never_enum_value" translatable="false">NEVER</string>

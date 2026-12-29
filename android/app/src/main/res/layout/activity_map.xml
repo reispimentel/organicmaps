@@ -63,6 +63,9 @@
     android:id="@+id/routing_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent" />
+  <include
+    android:id="@+id/ev_gps_hud"
+    layout="@layout/ev_gps_hud" />
   <androidx.fragment.app.FragmentContainerView
     android:id="@+id/place_page_container_fragment"
     android:name="app.organicmaps.widget.placepage.PlacePageController"

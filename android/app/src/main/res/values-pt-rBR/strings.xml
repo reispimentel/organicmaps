@@ -676,4 +676,31 @@
     <string name="navigate_track_finish">Fim da trilha</string>
     <!-- Error when the selected connected track section has no geometry left in the requested direction. -->
     <string name="track_no_remaining_geometry">Não há mais trilha nesta direção. Selecione outro ponto.</string>
+    <!-- EV GPS Plus module strings -->
+    <string name="ev_gps_settings_title">EV GPS Plus</string>
+    <string name="ev_gps_settings_summary">Telemetria da bateria, previsão de SoC na rota e eletropostos</string>
+    <string name="ev_gps_enabled_label">Ativar overlay EV GPS Plus</string>
+    <string name="ev_gps_security_note">Nenhum token é embutido neste APK. A URL do servidor e o Bearer Token ficam salvos apenas neste dispositivo.</string>
+    <string name="ev_gps_url_label">URL do Backend</string>
+    <string name="ev_gps_url_hint">https://ev-gps-plus.tail70ce0f.ts.net</string>
+    <string name="ev_gps_token_label">Bearer Token</string>
+    <string name="ev_gps_token_hint">Cole seu token de API</string>
+    <string name="ev_gps_corridor_label">Corredor de eletropostos (km)</string>
+    <string name="ev_gps_save_button">Salvar</string>
+    <string name="ev_gps_test_button">Atualizar / Testar</string>
+    <string name="ev_gps_clear_cache_button">Limpar cache offline</string>
+    <string name="ev_gps_saved_toast">Configurações EV GPS Plus salvas</string>
+    <string name="ev_gps_cache_cleared_toast">Cache offline limpo</string>
+    <string name="ev_gps_testing_connection">Testando conexão…</string>
+    <string name="ev_gps_test_ok_fmt">Conexão OK · SoC: %1$s</string>
+    <string name="ev_gps_test_error_fmt">Erro de conexão: %1$s</string>
+    <string name="ev_gps_status_empty">Nenhum dado em cache ainda. Configure a URL e o token e toque em Atualizar / Testar.</string>
+    <string name="ev_gps_hud_loading">⚡ …</string>
+    <string name="ev_gps_hud_no_soc">⚡ EV</string>
+    <string name="ev_gps_hud_offline_badge">Offline / Cache</string>
+    <string name="ev_gps_hud_stop_fmt">Parada %1$d: %2$d%%</string>
+    <string name="ev_gps_hud_dest_fmt">Destino: %1$d%%</string>
+    <string name="ev_gps_hud_chargers_fmt">%1$d eletropostos</string>
+    <string name="ev_gps_hud_tap_to_configure">Toque para configurar</string>
+    <string name="ev_gps_hud_updating">Atualizando…</string>
 </resources>

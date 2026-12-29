@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+  xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:id="@+id/ev_gps_settings_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:orientation="vertical">
+
+  <androidx.appcompat.widget.Toolbar
+    android:id="@+id/ev_gps_toolbar"
+    style="@style/MwmWidget.ToolbarStyle"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:theme="@style/MwmWidget.ToolbarTheme"
+    app:navigationIcon="?attr/homeAsUpIndicator"
+    app:title="@string/ev_gps_settings_title" />
+
+  <ScrollView
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:fillViewport="true">
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical"
+      android:padding="20dp">
+
+      <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/ev_gps_switch_enabled"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/ev_gps_enabled_label"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="@string/ev_gps_security_note"
+        android:textSize="12sp"
+        android:alpha="0.75" />
+
+      <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:text="@string/ev_gps_url_label"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <EditText
+        android:id="@+id/ev_gps_input_url"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:autofillHints="url"
+        android:hint="@string/ev_gps_url_hint"
+        android:importantForAutofill="yes"
+        android:inputType="textUri"
+        android:maxLines="1" />
+
+      <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/ev_gps_token_label"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <EditText
+        android:id="@+id/ev_gps_input_token"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:autofillHints="password"
+        android:hint="@string/ev_gps_token_hint"
+        android:importantForAutofill="yes"
+        android:inputType="textPassword"
+        android:maxLines="1" />
+
+      <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/ev_gps_corridor_label"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+      <EditText
+        android:id="@+id/ev_gps_input_corridor"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:hint="5.0"
+        android:importantForAutofill="no"
+        android:inputType="numberDecimal"
+        android:maxLines="1" />
+
+      <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:orientation="horizontal">
+
+        <Button
+          android:id="@+id/ev_gps_btn_save"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginEnd="6dp"
+          android:layout_weight="1"
+          android:text="@string/ev_gps_save_button" />
+
+        <Button
+          android:id="@+id/ev_gps_btn_test"
+          android:layout_width="0dp"
+          android:layout_height="wrap_content"
+          android:layout_marginStart="6dp"
+          android:layout_weight="1"
+          android:text="@string/ev_gps_test_button" />
+      </LinearLayout>
+
+      <Button
+        android:id="@+id/ev_gps_btn_clear_cache"
+        style="?attr/borderlessButtonStyle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/ev_gps_clear_cache_button" />
+
+      <TextView
+        android:id="@+id/ev_gps_status_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:background="@drawable/ev_gps_hud_bg"
+        android:padding="14dp"
+        android:textColor="#F3F4F6"
+        android:textSize="13sp" />
+    </LinearLayout>
+  </ScrollView>
+</LinearLayout>

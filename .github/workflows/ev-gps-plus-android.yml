@@ -1,0 +1,70 @@
+name: EV GPS Plus Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ev-gps-plus
+
+concurrency:
+  group: ev-gps-plus-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64  # Java 21 required by Android Gradle plugin
+
+jobs:
+  build-web-debug:
+    name: Build EV GPS Plus APK (webDebug arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Install build tools and dependencies
+        shell: bash
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build
+
+      - name: Checkout sources
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 200 # required by tools/unix/version.sh
+
+      - name: Set up Gradle
+        uses: ./.github/actions/setup-gradle
+        with:
+          cache-read-only: false
+
+      - name: Parallel submodules checkout
+        shell: bash
+        run: git submodule update --depth 1 --init --recursive --jobs=$(($(nproc) * 20))
+
+      - name: Configure ccache
+        uses: hendrikmuhs/ccache-action@v1.2.24
+        with:
+          key: ev-gps-plus-WebDebug-arm64
+          save: true
+
+      - name: Compile WebDebug APK (arm64)
+        shell: bash
+        working-directory: android
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake --version
+          ninja --version
+          ./gradlew -Parm64 assembleWebDebug
+
+      - name: List generated APKs
+        shell: bash
+        run: ls -lh android/app/build/outputs/apk/web/debug/*.apk
+
+      - name: Upload EV GPS Plus APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-gps-plus-android-apk
+          path: android/app/build/outputs/apk/web/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
